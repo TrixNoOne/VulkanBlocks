@@ -109,10 +109,11 @@ OP_CHECKLOCKTIMEVERIFY.
 ## 10. Current Rust Migration Status
 
 The Rust workspace implements transaction and address primitives, block
-header serialization and hashing, ASERT arithmetic, consensus parameters, and
-verified genesis data. `vulkan-node` exposes only a read-only dashboard of
-that genesis state. Full block validation, chain state, UTXO execution,
-persistence, reorganization, networking, and mining are not yet ported.
+serialization and structural checks, ASERT arithmetic, consensus parameters,
+and active-chain block/UTXO validation. `vulkan-node` serves a read-only
+status dashboard and a separate block-ingestion API. Chain state is
+in-memory; side-branch reorganization, persistence, peer networking, and
+mining are not yet ported. Unsupported script types fail closed.
 `reference/` remains the executable oracle until consensus discrepancies with
 the v5.0 target are resolved; do not treat the legacy `wallet/` prototype as
 consensus code.

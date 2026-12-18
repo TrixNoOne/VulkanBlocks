@@ -35,12 +35,14 @@ The Rust core includes transaction encoding/validation primitives, address
 support, 184-byte block headers, Double SHA-512 hashing and proof-of-work
 checks, ASERT arithmetic, consensus parameter helpers, and verification of
 the embedded mainnet genesis header. `vulkan-node` serves a read-only
-dashboard and JSON status endpoint based on that verified genesis.
+dashboard with live state from the Rust active-chain validator. It can accept
+blocks through a separate ingestion API; accepted blocks are held in memory.
 
-**The dashboard is a genesis-only prototype, not a syncing or validating
-node.** UTXO execution, full block acceptance, persistent chain storage, fork
-choice/reorganizations, networking, mining, fee-burn accounting, and both
-Layer 2 systems are not implemented in Rust.
+**This is an early integration, not a production or syncing node.** Block
+acceptance is linear-only and in-memory. Peer networking, persistence,
+side-branch fork choice/reorganizations, mining, fee-burn accounting, and both
+Layer 2 systems are not implemented in Rust. Unsupported script types fail
+closed.
 
 **Consensus compatibility is unresolved:** the existing Python oracle and
 shared fixtures currently define a 3.1452 VUL subsidy with 1,051,200-block
@@ -55,8 +57,8 @@ implementation structure.
 
 ## Run the Rust dashboard
 
-Install the stable Rust toolchain using rustup. The public, read-only
-dashboard binds to all interfaces on port 8080 by default:
+Install the stable Rust toolchain using rustup. The dashboard binds to all
+interfaces on port 8080 by default:
 
 ```sh
 source "$HOME/.cargo/env"
@@ -64,17 +66,18 @@ cargo run -p vulkan-node
 ```
 
 Open <http://127.0.0.1:8080/> locally or use the server's public address.
-The dashboard exposes detailed status, verified genesis-header fields, proof
-of work, consensus parameters, and implementation readiness. Read-only
-endpoints are:
+The dashboard exposes detailed live chain status, genesis fields, proof of
+work, consensus parameters, and implementation readiness. The dashboard and
+status endpoints are read-only:
 
 - `GET /` — browser dashboard
-- `GET /api/v1/status` — node and genesis status as JSON
+- `GET /api/v1/status` — live node and chain status as JSON
 - `GET /healthz` — process health
 
-Set `VULKAN_BIND` to change the listen address. The dashboard has no
-authentication and exposes status only; it has no controls to edit state or
-tune node behavior. Do not add sensitive data to the status payload.
+`POST /api/v1/blocks` is a separate unauthenticated block-ingestion API; it
+does not add controls to the dashboard. State is not persisted across
+restarts. Set `VULKAN_BIND` to change the listen address. Consider network
+access controls before exposing the ingestion endpoint publicly.
 
 ## Development setup
 

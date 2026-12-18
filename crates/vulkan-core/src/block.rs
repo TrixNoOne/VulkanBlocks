@@ -1,9 +1,15 @@
 use num_bigint::BigUint;
 use num_traits::One;
 use sha2::{Digest, Sha256, Sha512};
+use std::collections::HashSet;
 use std::fmt;
 
-use crate::params::{MAX_FUTURE_DRIFT, MIN_TARGET, MTP_WINDOW};
+use crate::{
+    decode_coinbase_height, encode_varint,
+    params::{MAX_BLOCK_SIZE, MAX_FUTURE_DRIFT, MIN_TARGET, MTP_WINDOW},
+    parse_transaction_from_reader, serialize_transaction, transaction_id, transaction_is_coinbase,
+    validate_transaction, ByteReader, PyTx,
+};
 
 pub const HEADER_SIZE: usize = 184;
 
@@ -16,6 +22,8 @@ pub enum BlockError {
     InvalidMedianWindow,
     TimestampNotAboveMedian,
     TimestampTooFarInFuture,
+    Serialization(String),
+    InvalidStructure(String),
 }
 
 impl fmt::Display for BlockError {
@@ -28,12 +36,118 @@ impl fmt::Display for BlockError {
             Self::InvalidMedianWindow => "median window must be positive",
             Self::TimestampNotAboveMedian => "timestamp is not above median time past",
             Self::TimestampTooFarInFuture => "timestamp is too far in the future",
+            Self::Serialization(message) | Self::InvalidStructure(message) => message,
         };
         formatter.write_str(message)
     }
 }
 
 impl std::error::Error for BlockError {}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Block {
+    pub header: BlockHeader,
+    pub transactions: Vec<PyTx>,
+}
+
+impl Block {
+    pub fn from_bytes(raw: &[u8]) -> Result<Self, BlockError> {
+        if raw.len() > MAX_BLOCK_SIZE {
+            return Err(BlockError::Serialization(
+                "block exceeds MAX_BLOCK_SIZE".to_owned(),
+            ));
+        }
+        let mut reader = ByteReader::new(raw);
+        let header_raw = reader
+            .read(HEADER_SIZE)
+            .map_err(BlockError::Serialization)?;
+        let header = BlockHeader::from_bytes(header_raw)?;
+        let count = usize::try_from(reader.read_varint().map_err(BlockError::Serialization)?)
+            .map_err(|_| BlockError::Serialization("transaction count out of range".to_owned()))?;
+        if count > reader.remaining() / 10 {
+            return Err(BlockError::Serialization(
+                "transaction count exceeds remaining block data".to_owned(),
+            ));
+        }
+        let mut transactions = Vec::with_capacity(count);
+        for _ in 0..count {
+            transactions.push(
+                parse_transaction_from_reader(&mut reader).map_err(BlockError::Serialization)?,
+            );
+        }
+        reader.expect_end().map_err(BlockError::Serialization)?;
+        Ok(Self {
+            header,
+            transactions,
+        })
+    }
+
+    pub fn serialize(&self) -> Vec<u8> {
+        let mut raw = self.header.serialize().to_vec();
+        raw.extend(encode_varint(self.transactions.len() as u64));
+        for transaction in &self.transactions {
+            raw.extend(serialize_transaction(transaction));
+        }
+        raw
+    }
+
+    pub fn height(&self) -> u32 {
+        self.header.height()
+    }
+
+    pub fn block_hash(&self) -> [u8; 64] {
+        self.header.hash()
+    }
+
+    pub fn txids(&self) -> Vec<[u8; 32]> {
+        self.transactions.iter().map(transaction_id).collect()
+    }
+
+    pub fn compute_merkle_root(&self) -> [u8; 32] {
+        merkle_root(&self.txids())
+    }
+
+    pub fn validate_structure(&self) -> Result<(), BlockError> {
+        if self.transactions.is_empty() {
+            return Err(BlockError::InvalidStructure(
+                "block has no transactions".to_owned(),
+            ));
+        }
+        if !transaction_is_coinbase(&self.transactions[0]) {
+            return Err(BlockError::InvalidStructure(
+                "first transaction must be coinbase".to_owned(),
+            ));
+        }
+        if self.transactions[1..].iter().any(transaction_is_coinbase) {
+            return Err(BlockError::InvalidStructure(
+                "block has more than one coinbase".to_owned(),
+            ));
+        }
+        for transaction in &self.transactions {
+            validate_transaction(transaction).map_err(BlockError::InvalidStructure)?;
+        }
+        let coinbase_height = decode_coinbase_height(&self.transactions[0].inputs[0].script_sig)
+            .map_err(BlockError::InvalidStructure)?;
+        if coinbase_height != self.header.height() {
+            return Err(BlockError::InvalidStructure(format!(
+                "coinbase height {coinbase_height} != block height {}",
+                self.header.height()
+            )));
+        }
+        let txids = self.txids();
+        if txids.iter().copied().collect::<HashSet<_>>().len() != txids.len() {
+            return Err(BlockError::InvalidStructure(
+                "duplicate transaction id".to_owned(),
+            ));
+        }
+        if self.compute_merkle_root() != *self.header.merkle_root() {
+            return Err(BlockError::InvalidStructure(
+                "merkle root mismatch".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BlockHeader {

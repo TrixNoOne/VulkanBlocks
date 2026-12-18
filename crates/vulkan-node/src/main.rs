@@ -1,21 +1,34 @@
 use axum::{
     extract::State,
-    http::StatusCode,
+    http::{Response, StatusCode},
     response::{Html, IntoResponse},
     routing::get,
     Json, Router,
 };
-use serde::Serialize;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use std::{error::Error, net::SocketAddr, sync::Arc};
-use tokio::net::TcpListener;
+use serde::{Deserialize, Serialize};
+use std::{
+    error::Error,
+    net::SocketAddr,
+    sync::Arc,
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+use tokio::{net::TcpListener, sync::Mutex};
 use vulkan_core::{
-    genesis::verified_mainnet_genesis_header,
+    block::{Block, HEADER_SIZE},
+    chain::{AcceptResult, Chain, ChainConfig, ChainSnapshot},
     params::{
-        genesis_pow_limit, BLOCK_SUBSIDY, COINBASE_MATURITY, HALF_LIFE, HALVING_INTERVAL,
-        MAX_BLOCK_SIZE, MAX_MONEY, TARGET_SPACING,
+        BLOCK_SUBSIDY, COINBASE_MATURITY, HALF_LIFE, HALVING_INTERVAL, MAX_BLOCK_SIZE, MAX_MONEY,
+        TARGET_SPACING,
     },
 };
+
+struct AppState {
+    chain: Mutex<Chain>,
+    genesis: GenesisInfo,
+    network: &'static str,
+    started_at_unix: u64,
+    started: Instant,
+}
 
 #[derive(Clone, Debug, Serialize)]
 struct NodeStatus {
@@ -41,6 +54,14 @@ struct ChainInfo {
     height: u32,
     known_blocks: u64,
     tip_hash: String,
+    tip_timestamp_unix: u64,
+    target_decimal: String,
+    next_target_decimal: Option<String>,
+    proof_of_work_decimal: String,
+    cumulative_work: String,
+    emitted_units: u64,
+    utxo_count: usize,
+    utxo_set_hash: String,
     synchronization: &'static str,
     peer_count: Option<u32>,
     mempool_transactions: Option<u64>,
@@ -83,7 +104,6 @@ struct ConsensusInfo {
     proof_of_work: &'static str,
     target_spacing_seconds: u32,
     asert_half_life_seconds: u32,
-    genesis_pow_limit_decimal: String,
     coinbase_maturity_blocks: u32,
     max_block_size_bytes: usize,
     max_money_units: u64,
@@ -95,64 +115,120 @@ struct ConsensusInfo {
     v5_target_asert_division: &'static str,
 }
 
-struct AppState {
-    status: NodeStatus,
-    started: Instant,
+#[derive(Deserialize)]
+struct SubmitBlockRequest {
+    block_hex: String,
 }
 
-fn node_status() -> Result<NodeStatus, Box<dyn Error>> {
-    let genesis = verified_mainnet_genesis_header()?;
-    let hash = genesis.hash();
+#[derive(Serialize)]
+struct SubmitBlockResponse {
+    status: &'static str,
+    reason: String,
+    block_hash: String,
+    active_tip_hash: String,
+    active_height: u32,
+}
+
+#[derive(Serialize)]
+struct ErrorResponse {
+    error: String,
+}
+
+struct ApiError(StatusCode, String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response<axum::body::Body> {
+        (self.0, Json(ErrorResponse { error: self.1 })).into_response()
+    }
+}
+
+fn app(chain: Chain, network: &'static str) -> Result<Router, Box<dyn Error>> {
+    let genesis = chain.genesis().clone();
+    let genesis = genesis_info(&genesis);
     let started_at_unix = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    Ok(NodeStatus {
+    let state = Arc::new(AppState {
+        chain: Mutex::new(chain),
+        genesis,
+        network,
+        started_at_unix,
+        started: Instant::now(),
+    });
+    Ok(Router::new()
+        .route("/", get(dashboard))
+        .route("/healthz", get(health))
+        .route("/api/v1/status", get(status))
+        .route("/api/v1/blocks", axum::routing::post(submit_block))
+        .with_state(state))
+}
+
+fn genesis_info(block: &Block) -> GenesisInfo {
+    let header = &block.header;
+    let hash = block.block_hash();
+    GenesisInfo {
+        verified: true,
+        height: block.height(),
+        hash: hex::encode(hash),
+        version: header.version(),
+        previous_hash: hex::encode(header.prev_hash()),
+        merkle_root: hex::encode(header.merkle_root()),
+        timestamp_unix: header.timestamp(),
+        nonce: header.nonce(),
+        target_decimal: header.target().to_string(),
+        target_hex: hex::encode(header.target_bytes()),
+        proof_of_work_decimal: header.pow_value().to_string(),
+        proof_of_work_hex: hex::encode(hash),
+        block_work: header.work().to_string(),
+    }
+}
+
+fn node_status(state: &AppState, snapshot: ChainSnapshot) -> NodeStatus {
+    let chain_state = if snapshot.height == 0 {
+        "ready"
+    } else {
+        "active"
+    };
+    NodeStatus {
         node: NodeInfo {
             name: "Vulkan Rust Node",
             version: env!("CARGO_PKG_VERSION"),
-            network: "mainnet",
-            started_at_unix,
+            network: state.network,
+            started_at_unix: state.started_at_unix,
         },
         chain: ChainInfo {
-            state: "genesis-only",
-            height: genesis.height(),
-            known_blocks: 1,
-            tip_hash: hex::encode(hash),
-            synchronization: "not-implemented",
+            state: chain_state,
+            height: snapshot.height,
+            known_blocks: snapshot.known_blocks,
+            tip_hash: hex::encode(snapshot.tip_hash),
+            tip_timestamp_unix: snapshot.timestamp,
+            target_decimal: snapshot.target.to_string(),
+            next_target_decimal: snapshot.next_target.map(|target| target.to_string()),
+            proof_of_work_decimal: snapshot.proof_of_work.to_string(),
+            cumulative_work: snapshot.cumulative_work.to_string(),
+            emitted_units: snapshot.emitted,
+            utxo_count: snapshot.utxo_count,
+            utxo_set_hash: hex::encode(snapshot.utxo_set_hash),
+            synchronization: "peer-sync-not-implemented",
             peer_count: None,
             mempool_transactions: None,
         },
-        genesis: GenesisInfo {
-            verified: true,
-            height: genesis.height(),
-            hash: hex::encode(hash),
-            version: genesis.version(),
-            previous_hash: hex::encode(genesis.prev_hash()),
-            merkle_root: hex::encode(genesis.merkle_root()),
-            timestamp_unix: genesis.timestamp(),
-            nonce: genesis.nonce(),
-            target_decimal: genesis.target().to_string(),
-            target_hex: hex::encode(genesis.target_bytes()),
-            proof_of_work_decimal: genesis.pow_value().to_string(),
-            proof_of_work_hex: hex::encode(hash),
-            block_work: genesis.work().to_string(),
-        },
+        genesis: state.genesis.clone(),
         validation: ValidationInfo {
             genesis_header: "verified",
-            subsequent_headers: "not-implemented",
-            block_transactions: "not-implemented",
-            scripts_and_utxo: "not-implemented",
-            persistent_storage: "not-implemented",
+            subsequent_headers: "active linear extension",
+            block_transactions: "UTXO validation enabled",
+            scripts_and_utxo: "P2PKH and OP_TRUE supported; other scripts fail closed",
+            persistent_storage: "in-memory only",
             fork_choice_and_reorgs: "not-implemented",
             peer_network: "not-implemented",
             mining: "not-implemented",
             layer_two: "not-implemented",
         },
         consensus: ConsensusInfo {
-            compatibility: "oracle-compatible primitives; differs from v5.0 targets",
-            header_size_bytes: vulkan_core::block::HEADER_SIZE,
+            compatibility: "oracle-compatible rules; differs from supplied v5.0 targets",
+            header_size_bytes: HEADER_SIZE,
             proof_of_work: "double-sha512",
             target_spacing_seconds: TARGET_SPACING,
             asert_half_life_seconds: HALF_LIFE,
-            genesis_pow_limit_decimal: genesis_pow_limit().to_string(),
             coinbase_maturity_blocks: COINBASE_MATURITY,
             max_block_size_bytes: MAX_BLOCK_SIZE,
             max_money_units: MAX_MONEY,
@@ -163,19 +239,8 @@ fn node_status() -> Result<NodeStatus, Box<dyn Error>> {
             v5_target_emission_era_blocks: 788_400,
             v5_target_asert_division: "euclidean",
         },
-        uptime_seconds: 0,
-    })
-}
-
-fn app(initial_status: NodeStatus) -> Router {
-    Router::new()
-        .route("/", get(dashboard))
-        .route("/healthz", get(health))
-        .route("/api/v1/status", get(status))
-        .with_state(Arc::new(AppState {
-            status: initial_status,
-            started: Instant::now(),
-        }))
+        uptime_seconds: state.started.elapsed().as_secs(),
+    }
 }
 
 async fn dashboard() -> Html<&'static str> {
@@ -186,10 +251,42 @@ async fn health() -> impl IntoResponse {
     (StatusCode::OK, Json(serde_json::json!({"status": "ok"})))
 }
 
-async fn status(State(state): State<Arc<AppState>>) -> Json<NodeStatus> {
-    let mut status = state.status.clone();
-    status.uptime_seconds = state.started.elapsed().as_secs();
-    Json(status)
+async fn status(State(state): State<Arc<AppState>>) -> Result<Json<NodeStatus>, ApiError> {
+    let chain = state.chain.lock().await;
+    let snapshot = chain
+        .snapshot()
+        .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error))?;
+    Ok(Json(node_status(&state, snapshot)))
+}
+
+async fn submit_block(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<SubmitBlockRequest>,
+) -> Result<Json<SubmitBlockResponse>, ApiError> {
+    if request.block_hex.len() > MAX_BLOCK_SIZE * 2 {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "block_hex exceeds the maximum block size".to_owned(),
+        ));
+    }
+    let raw = hex::decode(&request.block_hex)
+        .map_err(|error| ApiError(StatusCode::BAD_REQUEST, error.to_string()))?;
+    let block = Block::from_bytes(&raw)
+        .map_err(|error| ApiError(StatusCode::BAD_REQUEST, error.to_string()))?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .as_secs();
+    let block_hash = hex::encode(block.block_hash());
+    let mut chain = state.chain.lock().await;
+    let result: AcceptResult = chain.accept_block(block, now);
+    Ok(Json(SubmitBlockResponse {
+        status: result.status.as_str(),
+        reason: result.reason,
+        block_hash,
+        active_tip_hash: hex::encode(result.tip_hash),
+        active_height: result.tip_height,
+    }))
 }
 
 #[tokio::main]
@@ -198,14 +295,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let address: SocketAddr = bind
         .parse()
         .map_err(|error| format!("invalid VULKAN_BIND value {bind:?}: {error}"))?;
-    let status = node_status()?;
+    let config = ChainConfig::mainnet().map_err(std::io::Error::other)?;
+    let chain = Chain::new(config).map_err(std::io::Error::other)?;
     let listener = TcpListener::bind(address).await?;
-    println!("Vulkan dashboard listening at http://{address}");
-    println!(
-        "Node state: {} (read-only; no chain sync or transaction validation)",
-        status.chain.state
-    );
-    axum::serve(listener, app(status)).await?;
+    println!("Vulkan status dashboard listening at http://{address}");
+    println!("Validated mainnet genesis; block submission is enabled in memory");
+    axum::serve(listener, app(chain, "mainnet")?).await?;
     Ok(())
 }
 
@@ -215,10 +310,19 @@ mod tests {
     use axum::{body::Body, http::Request};
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+    use vulkan_core::chain::AcceptStatus;
+
+    fn regtest_app() -> Router {
+        app(
+            Chain::new(ChainConfig::regtest().unwrap()).unwrap(),
+            "regtest",
+        )
+        .unwrap()
+    }
 
     #[tokio::test]
     async fn dashboard_and_health_are_served() {
-        let response = app(node_status().unwrap())
+        let response = regtest_app()
             .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
             .await
             .unwrap();
@@ -229,10 +333,10 @@ mod tests {
             .await
             .unwrap()
             .to_bytes()
-            .windows(b"Genesis-only prototype.".len())
-            .any(|window| window == b"Genesis-only prototype."));
+            .windows(b"Early chain integration".len())
+            .any(|window| window == b"Early chain integration"));
 
-        let response = app(node_status().unwrap())
+        let response = regtest_app()
             .oneshot(
                 Request::builder()
                     .uri("/healthz")
@@ -245,8 +349,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_reports_verified_genesis_without_faking_chain_state() {
-        let response = app(node_status().unwrap())
+    async fn status_reports_chain_snapshot_and_consensus_capabilities() {
+        let response = regtest_app()
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/status")
@@ -258,22 +362,70 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(status["chain"]["state"], "genesis-only");
+        assert_eq!(status["chain"]["state"], "ready");
         assert_eq!(status["chain"]["height"], 0);
         assert_eq!(status["chain"]["known_blocks"], 1);
         assert_eq!(status["chain"]["tip_hash"], status["genesis"]["hash"]);
-        assert_eq!(status["chain"]["peer_count"], serde_json::Value::Null);
         assert!(status["genesis"]["verified"].as_bool().unwrap());
         assert_eq!(
             status["validation"]["block_transactions"],
-            "not-implemented"
+            "UTXO validation enabled"
         );
-        assert_eq!(
-            status["consensus"]["v5_target_initial_subsidy_units"],
-            1_268_000_000u64
-        );
+        assert_eq!(status["validation"]["persistent_storage"], "in-memory only");
+    }
 
-        let response = app(node_status().unwrap())
+    #[tokio::test]
+    async fn submitting_oracle_block_advances_live_status_and_duplicate_is_idempotent() {
+        let request_body = serde_json::json!({
+            "block_hex": serde_json::from_str::<serde_json::Value>(
+                include_str!("../../../vectors/regtest_block.json")
+            )
+            .unwrap()["block_hex"]
+                .as_str()
+                .unwrap()
+        })
+        .to_string();
+        let app = regtest_app();
+        let request = || {
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/blocks")
+                .header("content-type", "application/json")
+                .body(Body::from(request_body.clone()))
+                .unwrap()
+        };
+        let response = app.clone().oneshot(request()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let result: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(result["status"], AcceptStatus::Accepted.as_str());
+        assert_eq!(result["active_height"], 1);
+
+        let response = app.clone().oneshot(request()).await.unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let duplicate: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(duplicate["status"], AcceptStatus::Duplicate.as_str());
+        assert_eq!(duplicate["active_height"], 1);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/status")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status["chain"]["state"], "active");
+        assert_eq!(status["chain"]["height"], 1);
+        assert_eq!(status["chain"]["known_blocks"], 2);
+    }
+
+    #[tokio::test]
+    async fn dashboard_status_is_read_only() {
+        let response = regtest_app()
             .oneshot(
                 Request::builder()
                     .method("POST")

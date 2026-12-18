@@ -8,9 +8,11 @@ pub const TARGET_SPACING: u32 = 120;
 pub const HALF_LIFE: u32 = 43_200;
 pub const MAX_BLOCK_SIZE: usize = 1_000_000;
 pub const MAX_SCRIPT_SIZE: usize = 10_000;
+pub const MAX_BLOCK_SCRIPT_OPS: usize = 10_000;
 pub const MAX_FUTURE_DRIFT: u64 = 7_200;
 pub const MTP_WINDOW: usize = 11;
 pub const MIN_TARGET: u32 = 1;
+pub const LOCKTIME_THRESHOLD: u32 = 500_000_000;
 pub const MAX_MONEY: u64 = 32_000_000_000 * UNITS_PER_VULCAN;
 
 pub fn max_target() -> BigUint {

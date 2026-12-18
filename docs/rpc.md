@@ -2,8 +2,9 @@
 
 This document is a proposal for a future JSON-RPC 2.0 interface. None of the
 methods below are served by the current Rust node. The current executable
-exposes only the read-only dashboard, `GET /api/v1/status`, and `GET /healthz`;
-see [the implemented API reference](wiki/api-reference.md). Do not build
+exposes a read-only dashboard and status API, a health endpoint, and the
+separate `POST /api/v1/blocks` ingestion API; see
+[the implemented API reference](wiki/api-reference.md). Do not build JSON-RPC
 clients against this draft as though it were a live service.
 
 ## Transport

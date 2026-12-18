@@ -5,9 +5,11 @@ use std::collections::HashSet;
 
 pub mod address;
 pub mod block;
+pub mod chain;
 pub mod difficulty;
 pub mod genesis;
 pub mod params;
+pub mod script;
 
 pub use params::MAX_MONEY;
 const MAX_SCRIPT_SIZE: usize = 10_000;
@@ -16,7 +18,7 @@ const MAX_COINBASE_SCRIPT_SIG: usize = 100;
 const UINT32_MAX: u64 = u32::MAX as u64;
 
 // Double SHA-256 hash
-fn double_sha256(data: &[u8]) -> Vec<u8> {
+pub fn double_sha256(data: &[u8]) -> Vec<u8> {
     let mut h1 = Sha256::new();
     h1.update(data);
     let first = h1.finalize().to_vec();
@@ -26,7 +28,7 @@ fn double_sha256(data: &[u8]) -> Vec<u8> {
 }
 
 // Bitcoin-style canonical CompactSize encoding.
-fn encode_varint(value: u64) -> Vec<u8> {
+pub fn encode_varint(value: u64) -> Vec<u8> {
     if value < 0xFD {
         return vec![value as u8];
     }
@@ -45,36 +47,36 @@ fn encode_varint(value: u64) -> Vec<u8> {
     }
 }
 
-struct ByteReader<'a> {
+pub(crate) struct ByteReader<'a> {
     data: &'a [u8],
     offset: usize,
 }
 
 impl<'a> ByteReader<'a> {
-    fn new(data: &'a [u8]) -> Self {
+    pub(crate) fn new(data: &'a [u8]) -> Self {
         Self { data, offset: 0 }
     }
 
-    fn read(&mut self, size: usize) -> Result<&'a [u8], String> {
+    pub(crate) fn read(&mut self, size: usize) -> Result<&'a [u8], String> {
         let end = self.offset.checked_add(size).ok_or("data too short")?;
         let bytes = self.data.get(self.offset..end).ok_or("data too short")?;
         self.offset = end;
         Ok(bytes)
     }
 
-    fn read_u32(&mut self) -> Result<u32, String> {
+    pub(crate) fn read_u32(&mut self) -> Result<u32, String> {
         Ok(u32::from_le_bytes(
             self.read(4)?.try_into().map_err(|_| "data too short")?,
         ))
     }
 
-    fn read_u64(&mut self) -> Result<u64, String> {
+    pub(crate) fn read_u64(&mut self) -> Result<u64, String> {
         Ok(u64::from_le_bytes(
             self.read(8)?.try_into().map_err(|_| "data too short")?,
         ))
     }
 
-    fn read_varint(&mut self) -> Result<u64, String> {
+    pub(crate) fn read_varint(&mut self) -> Result<u64, String> {
         let marker = self.read(1)?[0];
         let value = match marker {
             0x00..=0xFC => return Ok(marker as u64),
@@ -95,21 +97,25 @@ impl<'a> ByteReader<'a> {
         Ok(value)
     }
 
-    fn read_bytes(&mut self) -> Result<Vec<u8>, String> {
+    pub(crate) fn read_bytes(&mut self) -> Result<Vec<u8>, String> {
         let size = usize::try_from(self.read_varint()?).map_err(|_| "data too short")?;
         Ok(self.read(size)?.to_vec())
     }
 
-    fn expect_end(&self) -> Result<(), String> {
+    pub(crate) fn expect_end(&self) -> Result<(), String> {
         if self.offset == self.data.len() {
             Ok(())
         } else {
             Err("trailing data".to_string())
         }
     }
+
+    pub(crate) fn remaining(&self) -> usize {
+        self.data.len() - self.offset
+    }
 }
 
-fn encode_coinbase_height(height: u32) -> Vec<u8> {
+pub fn encode_coinbase_height(height: u32) -> Vec<u8> {
     let mut encoded = if height == 0 {
         vec![0]
     } else {
@@ -130,7 +136,7 @@ fn encode_coinbase_height(height: u32) -> Vec<u8> {
     encoded
 }
 
-fn decode_coinbase_height(script_sig: &[u8]) -> Result<u32, String> {
+pub fn decode_coinbase_height(script_sig: &[u8]) -> Result<u32, String> {
     if script_sig.len() < MIN_COINBASE_SCRIPT_SIG {
         return Err("coinbase script_sig too short".to_string());
     }
@@ -165,7 +171,7 @@ fn decode_coinbase_height(script_sig: &[u8]) -> Result<u32, String> {
 // === TxIn ===
 
 #[pyclass(name = "TxIn", frozen, subclass)]
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PyTxIn {
     pub prev_txid: Vec<u8>,
     pub prev_index: u32,
@@ -264,7 +270,7 @@ impl PyTxIn {
 // === TxOut ===
 
 #[pyclass(name = "TxOut", frozen, subclass)]
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PyTxOut {
     pub value: u64,
     pub script_pubkey: Vec<u8>,
@@ -330,7 +336,7 @@ impl PyTxOut {
 // === Transaction ===
 
 #[pyclass(name = "Transaction", frozen, subclass)]
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PyTx {
     pub version: u32,
     pub inputs: Vec<PyTxIn>,
@@ -529,8 +535,7 @@ fn read_txout(reader: &mut ByteReader<'_>) -> Result<PyTxOut, String> {
     })
 }
 
-fn parse_transaction(data: &[u8]) -> Result<PyTx, String> {
-    let mut reader = ByteReader::new(data);
+pub(crate) fn parse_transaction_from_reader(reader: &mut ByteReader<'_>) -> Result<PyTx, String> {
     let version = reader.read_u32()?;
     let input_count = usize::try_from(reader.read_varint()?).map_err(|_| "data too short")?;
     if input_count > reader.data.len().saturating_sub(reader.offset) / 41 {
@@ -538,7 +543,7 @@ fn parse_transaction(data: &[u8]) -> Result<PyTx, String> {
     }
     let mut inputs = Vec::with_capacity(input_count);
     for _ in 0..input_count {
-        inputs.push(read_txin(&mut reader)?);
+        inputs.push(read_txin(reader)?);
     }
     let output_count = usize::try_from(reader.read_varint()?).map_err(|_| "data too short")?;
     if output_count > reader.data.len().saturating_sub(reader.offset) / 9 {
@@ -546,16 +551,41 @@ fn parse_transaction(data: &[u8]) -> Result<PyTx, String> {
     }
     let mut outputs = Vec::with_capacity(output_count);
     for _ in 0..output_count {
-        outputs.push(read_txout(&mut reader)?);
+        outputs.push(read_txout(reader)?);
     }
     let lock_time = reader.read_u32()?;
-    reader.expect_end()?;
     Ok(PyTx {
         version,
         inputs,
         outputs,
         lock_time,
     })
+}
+
+pub fn parse_transaction(data: &[u8]) -> Result<PyTx, String> {
+    let mut reader = ByteReader::new(data);
+    let transaction = parse_transaction_from_reader(&mut reader)?;
+    reader.expect_end()?;
+    Ok(transaction)
+}
+
+pub fn serialize_transaction(transaction: &PyTx) -> Vec<u8> {
+    transaction.serialize()
+}
+
+pub fn transaction_id(transaction: &PyTx) -> [u8; 32] {
+    let digest = double_sha256(&serialize_transaction(transaction));
+    let mut txid = [0; 32];
+    txid.copy_from_slice(&digest);
+    txid
+}
+
+pub fn transaction_is_coinbase(transaction: &PyTx) -> bool {
+    transaction.is_coinbase()
+}
+
+pub fn validate_transaction(transaction: &PyTx) -> Result<(), String> {
+    transaction.validate().map_err(|error| error.to_string())
 }
 
 #[pyfunction]

@@ -23,11 +23,10 @@
     <h1>Vulkan Node</h1>
     <p class="muted">Rust-first, read-only node status dashboard</p>
     <div class="notice">
-      <strong>Genesis-only prototype.</strong>
-      Read-only public status. This process verifies the embedded mainnet
-      genesis header only; it does not synchronize blocks, validate
-      transactions, maintain a mempool, or mine. Do not treat it as a
-      production blockchain node.
+      <strong>Early chain integration; not a production node.</strong>
+      This public dashboard is read-only. The separate block-ingestion API
+      validates blocks against the active chain in memory; peer sync,
+      persistence, side branches, and reorganization are not implemented.
     </div>
     <h2>Node and chain</h2>
     <main id="chain" class="grid" aria-live="polite"></main>
@@ -47,6 +46,13 @@
           "Started (Unix)": "node.started_at_unix", "Uptime (seconds)": "uptime_seconds",
           "State": "chain.state", "Known height": "chain.height",
           "Known blocks": "chain.known_blocks", "Tip hash": "chain.tip_hash",
+          "Tip timestamp (Unix)": "chain.tip_timestamp_unix",
+          "Current target (decimal)": "chain.target_decimal",
+          "Next target (decimal)": "chain.next_target_decimal",
+          "Tip proof of work": "chain.proof_of_work_decimal",
+          "Cumulative work": "chain.cumulative_work",
+          "Emitted units": "chain.emitted_units", "UTXO count": "chain.utxo_count",
+          "UTXO set hash": "chain.utxo_set_hash",
           "Synchronization": "chain.synchronization", "Peer count": "chain.peer_count",
           "Mempool transactions": "chain.mempool_transactions"
         }],
@@ -75,7 +81,6 @@
           "Proof of work": "consensus.proof_of_work",
           "Target spacing (seconds)": "consensus.target_spacing_seconds",
           "ASERT half-life (seconds)": "consensus.asert_half_life_seconds",
-          "Genesis PoW limit": "consensus.genesis_pow_limit_decimal",
           "Coinbase maturity (blocks)": "consensus.coinbase_maturity_blocks",
           "Max block size (bytes)": "consensus.max_block_size_bytes",
           "Max money (units)": "consensus.max_money_units",
