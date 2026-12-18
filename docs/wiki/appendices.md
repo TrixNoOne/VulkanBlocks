@@ -232,108 +232,22 @@ hash >= target →  block invalid (retry with different nonce)
 
 ## 3. Era Schedule Convergence Series
 
-### 3.1 Geometric Series with Floor Division
-
-#### 3.1.1 Theoretical Series (no floor)
-```
-S_k = S_0 * (3/4)^k
-Total = sum_{k=0}^{∞} S_0 * (3/4)^k = S_0 / (1 - 3/4) = 4 * S_0
-```
-
-With S_0 = 1,268,000,000 vulkano:
-```
-Theoretical Total = 4 * 1,268,000,000 = 5,072,000,000 vulkano
-                    = 50.72 VUL
-```
-
-#### 3.1.2 Actual Series (with floor division)
-The floor operation changes the convergence:
+The supplied 3/4 retention recurrence is incompatible with the ~319.9M VUL
+final-supply target. The target formula keeps the initial 12.68 VUL subsidy
+and 788,400 reward blocks per era, with:
 
 ```
-S_k = floor(S_{k-1} * 3 / 4)
+S_0 = 1,268,000,000 vulkano
+S_(k+1) = floor(S_k * 31 / 32)
 ```
 
-Because of truncation, the actual series decreases faster initially but the floor means it reaches 0 in finite eras.
+Block height `h >= 1` uses era `floor((h - 1) / 788,400)`; genesis pays no
+subsidy. The recurrence reaches zero at era 570. Integer-rounded rewards
+through era 569 total 31,990,111,402,950,000 vulkano (319,901,114.0295 VUL).
+Era 73 is not the final era: it still pays 124,903,451 vulkano per block.
 
-#### 3.1.3 Convergence at Era 73
-```
-S_73 = 0  (subsidy reaches zero)
-Total(73) ≈ 319,900,000 VUL (319,900,000,000 vulkano)
-```
-
-The difference between theoretical (50.72 VUL) and actual (~319.9 VUL) is due to:
-- Floor division preserves value longer than continuous geometric decay
-- Integer effects dominate at small subsidy levels
-- 73 eras × 788,400 blocks/era = 57,553,200 blocks total
-
-### 3.2 Era Boundary Effects
-
-#### 3.2.1 Subsidy Schedule
-| Era | Subsidy (vulkano) | Cumulative (vulkano) |
-|---|---|---|
-| 0 | 1,268,000,000 | 1,268,000,000 |
-| 1 | 951,000,000 | 2,219,000,000 |
-| 10 | ~413,473,578 | ~6,594,247,671 |
-| 50 | ~15,xxx,xxx | ~xx,xxx,xxx,xxx |
-| 72 | 3,xxx | ~319,899,xxx,xxx |
-| 73 | 0 | ~319,900,000,xxx |
-
-(The exact values at each era require iterative floor division computation.)
-
-#### 3.2.2 Important: Era 73 is Special
-- `S_73 = floor(S_72 * 3 / 4)`
-- If `S_72 = 1`, then `S_73 = floor(1 * 3 / 4) = floor(0.75) = 0`
-- After era 73, no new VUL created from block subsidies
-- All future inflation must come from fee burning (if any) or external issuance
-
-### 3.3 Supply Ceiling Proof
-
-#### 3.3.1 Upper Bound
-The total supply is bounded by:
-
-```
-Total_supply < S_0 * sum_{k=0}^{72} (3/4)^k + remainder
-             < S_0 * (1 - (3/4)^73) / (1 - 3/4)
-             = S_0 * (1 - (3/4)^73) / (1/4)
-             = 4 * S_0 * (1 - (3/4)^73)
-```
-
-With S_0 = 1,268,000,000:
-```
-Total_supply < 4 * 1,268,000,000 * (1 - (3/4)^73)
-             ≈ 5,072,000,000 * (1 - very_small_number)
-             ≈ 5,072,000,000 vulkano
-             ≈ 50.72 VUL
-```
-
-**BUT** this undercounts because floor division changes the math. The actual computed ceiling is ~319.9M VUL.
-
-#### 3.3.2 Actual Ceiling Justification
-The floor division `floor(x * 3 / 4)` means:
-- When x is large, the fractional part lost is small relative to x
-- But cumulatively over 73 eras, the integer effects sum up
-- The 788,400 blocks/era means substantial time at each subsidy level
-
-Actual computed ceiling through simulation/enumeration:
-```
-Total(73 eras) ≈ 319,900,000 VUL = 31,990,000,000,000 vulkano
-```
-
-This is the definitive supply ceiling - after era 73, no new VUL is created by the protocol.
-
-### 3.4 Hard Cap
-
-#### 3.4.1 MAX_MONEY = 32,000,000,000 VUL
-```
-32,000,000,000 VUL = 3.2 × 10^18 vulkano
-```
-
-This hard cap is never reached in practice because:
-- Subsidy reaches 0 at era 73 (~319.9M VUL)
-- After era 73, no new VUL created by block subsidies
-- The remaining 32,000 - 319.9 = 31,680.1M VUL must come from other sources (if any)
-
-The hard cap is a safety bound, not a reached target.
+The 32,000,000,000 VUL cap is an upper bound and is not reached by this
+subsidy schedule. See [the tokenomics formula and activation status](tokenomics.md).
 
 ---
 
@@ -382,7 +296,7 @@ pub fn are_equal_vul(a: f64, b: f64) -> bool {
 | 0.00000001 VUL = 1 vulkano | 1 | Minimum non-zero transfer |
 | 1.0 | 100,000,000 | Standard 1 VUL |
 | 12.68 (genesis) | 1,268,000,000 | Initial subsidy |
-| 319.9 | 31,990,000,000 | Supply ceiling |
+| 319,901,114.0295 | 31,990,111,402,950,000 | Target issuance at subsidy exhaustion |
 | 32,000,000,000 | 3.2 × 10^18 | Hard cap (theoretical) |
 
 ---
@@ -396,7 +310,7 @@ pub fn are_equal_vul(a: f64, b: f64) -> bool {
 | `TARGET_SPACING` | 120 s | u64 | Block time target |
 | `EMISSION_ERA_BLOCKS` | 788,400 | u64 | Blocks per era (~3 years) |
 | `INITIAL_SUBSIDY` | 1_268_000_000 | u64 | Era 0 subsidy (vulkano) |
-| `DECAY_FACTOR` | 3/4 | rational | Floor division subsidy decay |
+| `DECAY_FACTOR` | 31/32 retention | rational | Floor division era subsidy recurrence |
 | `MAX_MONEY` | 32_000_000_000 | f64 | Hard cap VUL (3.2×10^18 vulkano) |
 | `K_EMA` | 8192 | u64 | Fee burn EMA window |
 | `U_LOW` | 50_000_000 | u64 | Utilization lower bound (ppb) |

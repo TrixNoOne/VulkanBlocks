@@ -1,10 +1,25 @@
 [package]
-name = "vulkan_wallet"
+name = "vulkan-wallet"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 
-[dependencies]
+[lib]
+name = "vulkan_wallet"
+path = "src/lib.rs"
 
 [[bin]]
-name = "vulkan_wallet"
+name = "vulkan-wallet"
 path = "src/main.rs"
+
+[dependencies]
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+hex = "0.4"
+k256 = { version = "0.13", features = ["ecdsa"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+rpassword = "7"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+vulkan-core = { path = "../crates/vulkan-core" }
+zeroize = "1"

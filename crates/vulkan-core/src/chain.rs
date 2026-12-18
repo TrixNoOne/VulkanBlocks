@@ -10,7 +10,7 @@ use crate::{
         genesis_pow_limit, max_target, BLOCK_SUBSIDY, COINBASE_MATURITY, HALVING_INTERVAL,
         LOCKTIME_THRESHOLD, MAX_BLOCK_SCRIPT_OPS, MAX_BLOCK_SIZE, MAX_MONEY, MTP_WINDOW,
     },
-    script::verify_input,
+    script::{script_op_count, verify_input},
     transaction_id, transaction_is_coinbase, validate_transaction, PyTx,
 };
 
@@ -525,9 +525,20 @@ fn validate_transaction_inputs(
                 utxo.vout
             ));
         }
-        verify_input(transaction, input_index, &utxo.script, &config.network_tag)
-            .map_err(|error| format!("script failed: {error}"))?;
-        *script_ops += non_push_ops(&input.script_sig) + non_push_ops(&utxo.script);
+        verify_input(
+            transaction,
+            input_index,
+            &utxo.script,
+            &config.network_tag,
+            Some(height),
+        )
+        .map_err(|error| format!("script failed: {error}"))?;
+        let input_ops = script_op_count(&input.script_sig)?;
+        let output_ops = script_op_count(&utxo.script)?;
+        *script_ops = script_ops
+            .checked_add(input_ops)
+            .and_then(|count| count.checked_add(output_ops))
+            .ok_or_else(|| "block script ops limit exceeded".to_owned())?;
         if *script_ops > MAX_BLOCK_SCRIPT_OPS {
             return Err("block script ops limit exceeded".to_owned());
         }
@@ -568,35 +579,6 @@ fn total_output_value(transaction: &PyTx) -> Result<u64, String> {
             .filter(|value| *value <= MAX_MONEY)
             .ok_or_else(|| "outputs exceed MAX_MONEY".to_owned())
     })
-}
-
-fn non_push_ops(script: &[u8]) -> usize {
-    if script.is_empty() || is_push_only(script) {
-        return 0;
-    }
-    if script == [0x51] {
-        return 1;
-    }
-    if script.len() == 25 && script[0..3] == [0x76, 0xa9, 0x14] && script[23..] == [0x88, 0xac] {
-        return 4;
-    }
-    MAX_BLOCK_SCRIPT_OPS + 1
-}
-
-fn is_push_only(script: &[u8]) -> bool {
-    let mut offset = 0;
-    while offset < script.len() {
-        let opcode = script[offset] as usize;
-        if opcode == 0 {
-            offset += 1;
-            continue;
-        }
-        if opcode > 75 || offset + 1 + opcode > script.len() {
-            return false;
-        }
-        offset += 1 + opcode;
-    }
-    true
 }
 
 fn array32(bytes: &[u8]) -> [u8; 32] {

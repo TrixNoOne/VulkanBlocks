@@ -11,6 +11,27 @@ emission interval, and ASERT division rule. Those changes are not implemented
 or reconciled here; do not treat this document or the early linear-chain
 validator as a v5.0 production consensus implementation.
 
+## Proposed v5 emission target (not active in the oracle)
+
+The supplied `3/4` era-decay rule cannot produce the stated ~319.9M VUL
+final supply. Keeping the 12.68 VUL initial reward and 788,400 reward blocks
+per era, use the integer recurrence:
+
+```
+S_0 = 1,268,000,000 vulkano
+S_(k+1) = floor(S_k * 31 / 32)
+subsidy(height) = S_floor((height - 1) / 788,400), for height >= 1
+subsidy(0) = 0
+```
+
+This defines exactly 788,400 reward blocks per era, with the first era at
+heights 1 through 788,400. Summing each era until the subsidy reaches zero
+produces 31,990,111,402,950,000 vulkano (319,901,114.0295 VUL). The reward
+remains nonzero during era 73, so ~319.9M is the total after exhaustion, not
+the cumulative supply at the end of era 73. Rust exposes this target formula
+for review, but active chain validation still uses the Python-oracle subsidy
+until all consensus rules are explicitly activated together.
+
 ## Consensus Rules
 
 ### Block validation (`accept_block`)

@@ -21,9 +21,12 @@ bytes `0x56` and `0x74`; coinbase outputs mature after 100 blocks.
 ## v5.0 tokenomics and consensus targets
 
 - Initial subsidy: **12.68 VUL** (1,268,000,000 vulkano)
-- Emission era: **788,400 blocks**, with 3/4 subsidy decay per era
+- Emission era: **788,400 reward blocks**; each next era retains
+  `floor(previous_subsidy × 31 / 32)`
 - Hard cap: **32,000,000,000 VUL** (3.2 × 10^18 vulkano)
-- Stated final supply: approximately **319.9M VUL** after era 73
+- Final supply under that recurrence: **319,901,114.0295 VUL** after subsidy
+  reaches zero (era 570); through era 73 the cumulative issuance is about
+  **289,374,272.289396 VUL**
 - Target spacing: **120 seconds**
 - Difficulty: radix-65536 ASERT interpolation using Euclidean division
 - Fee burn: usage-driven EMA (K=8192), with a 5%-25% base range and a
@@ -42,7 +45,8 @@ blocks through a separate ingestion API; accepted blocks are held in memory.
 acceptance is linear-only and in-memory. Peer networking, persistence,
 side-branch fork choice/reorganizations, mining, fee-burn accounting, and both
 Layer 2 systems are not implemented in Rust. Unsupported script types fail
-closed.
+closed; the current script engine supports P2PKH, OP_TRUE, and oracle-
+compatible HTLC/CLTV, but not complete Layer 2 channels.
 
 **Consensus compatibility is unresolved:** the existing Python oracle and
 shared fixtures currently define a 3.1452 VUL subsidy with 1,051,200-block
@@ -79,6 +83,23 @@ does not add controls to the dashboard. State is not persisted across
 restarts. Set `VULKAN_BIND` to change the listen address. Consider network
 access controls before exposing the ingestion endpoint publicly.
 
+## Create and use a local wallet
+
+The Rust wallet writes a local encrypted keystore. Its password is entered
+interactively, never as a command-line argument:
+
+```sh
+cargo run -p vulkan-wallet -- new mainnet ./vulkan-mainnet.wallet
+cargo run -p vulkan-wallet -- address ./vulkan-mainnet.wallet
+```
+
+The keystore uses Argon2id and XChaCha20-Poly1305, is created with owner-only
+permissions on Unix, and refuses to overwrite an existing file. Back up the
+encrypted wallet file and keep its password safe; there is not yet a mnemonic
+recovery flow, automatic UTXO discovery, coin selection, broadcast, or balance
+sync. `sign-input` signs a supplied raw transaction input only when its
+previous P2PKH output belongs to the wallet.
+
 ## Development setup
 
 Python 3.12 is used for the retained oracle and PyO3 tests:
@@ -103,5 +124,3 @@ The oracle tests remain useful for regression checks:
 cd reference
 ../.venv/bin/python -m pytest
 ```
-
-`wallet/` remains a standalone legacy prototype outside the workspace.

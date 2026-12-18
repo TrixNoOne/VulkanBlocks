@@ -1,6 +1,5 @@
 [workspace]
-members = ["crates/vulkan-core", "crates/vulkan-node"]
-exclude = ["wallet"]
+members = ["crates/vulkan-core", "crates/vulkan-node", "wallet"]
 default-members = ["crates/vulkan-core"]
 resolver = "2"
 

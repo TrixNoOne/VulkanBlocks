@@ -17,8 +17,9 @@ use vulkan_core::{
     block::{Block, HEADER_SIZE},
     chain::{AcceptResult, Chain, ChainConfig, ChainSnapshot},
     params::{
-        BLOCK_SUBSIDY, COINBASE_MATURITY, HALF_LIFE, HALVING_INTERVAL, MAX_BLOCK_SIZE, MAX_MONEY,
-        TARGET_SPACING,
+        v5_total_supply_units, BLOCK_SUBSIDY, COINBASE_MATURITY, HALF_LIFE, HALVING_INTERVAL,
+        MAX_BLOCK_SIZE, MAX_MONEY, TARGET_SPACING, V5_EMISSION_ERA_BLOCKS, V5_INITIAL_SUBSIDY,
+        V5_SUBSIDY_RETENTION_DENOMINATOR, V5_SUBSIDY_RETENTION_NUMERATOR,
     },
 };
 
@@ -112,6 +113,9 @@ struct ConsensusInfo {
     oracle_asert_division: &'static str,
     v5_target_initial_subsidy_units: u64,
     v5_target_emission_era_blocks: u32,
+    v5_target_subsidy_retention_numerator: u64,
+    v5_target_subsidy_retention_denominator: u64,
+    v5_target_final_supply_units: u64,
     v5_target_asert_division: &'static str,
 }
 
@@ -216,7 +220,7 @@ fn node_status(state: &AppState, snapshot: ChainSnapshot) -> NodeStatus {
             genesis_header: "verified",
             subsequent_headers: "active linear extension",
             block_transactions: "UTXO validation enabled",
-            scripts_and_utxo: "P2PKH and OP_TRUE supported; other scripts fail closed",
+            scripts_and_utxo: "P2PKH, OP_TRUE, and HTLC/CLTV supported; other scripts fail closed",
             persistent_storage: "in-memory only",
             fork_choice_and_reorgs: "not-implemented",
             peer_network: "not-implemented",
@@ -235,8 +239,11 @@ fn node_status(state: &AppState, snapshot: ChainSnapshot) -> NodeStatus {
             oracle_initial_subsidy_units: BLOCK_SUBSIDY,
             oracle_halving_interval_blocks: HALVING_INTERVAL,
             oracle_asert_division: "truncated-toward-zero",
-            v5_target_initial_subsidy_units: 1_268_000_000,
-            v5_target_emission_era_blocks: 788_400,
+            v5_target_initial_subsidy_units: V5_INITIAL_SUBSIDY,
+            v5_target_emission_era_blocks: V5_EMISSION_ERA_BLOCKS,
+            v5_target_subsidy_retention_numerator: V5_SUBSIDY_RETENTION_NUMERATOR,
+            v5_target_subsidy_retention_denominator: V5_SUBSIDY_RETENTION_DENOMINATOR,
+            v5_target_final_supply_units: v5_total_supply_units(),
             v5_target_asert_division: "euclidean",
         },
         uptime_seconds: state.started.elapsed().as_secs(),

@@ -300,55 +300,14 @@ Target adjustment: q = -1 (left shift = harder), factor = 76851 (further adjustm
 
 ## 3. Implementation Reference
 
-### 3.1 Rust Function (consensus/asert_difficulty.rs)
-```rust
-/// Schedule offset: Δ_schedule = (t_parent - t_anchor) - (h_parent - h_anchor) * 120
-pub fn calculate_schedule_offset(parent_timestamp: u64, parent_height: u64,
-                                  child_timestamp: u64, child_height: u64) -> i64 {
-    let delta = parent_timestamp as i64 - child_timestamp as i64
-        - ((parent_height as i64 - child_height as i64) * 120);
-    delta
-}
+### 3.1 Current Rust implementation
 
-/// Euclidean division: q = n // d, r = n % d (always positive remainder)
-/// Guarantees: n = q * d + r  AND  r >= 0
-pub fn euclidean_division(n: i64, d: i64) -> (i64, i64) {
-    let q = n / d;
-    let r = n % d;
-    if r < 0 {
-        (q - 1, r + d)
-    } else {
-        (q, r)
-    }
-}
-
-/// ASERT factor calculation using Radix 65536 interpolation
-/// factor = 65536 + floor(r * 65536 / 43200) where r is the Euclidean remainder
-pub fn calculate_asper_factor(remainder: i64) -> u64 {
-    let factor = (remainder as u64).wrapping_mul(65536) / 43200;
-    65536 + factor
-}
-
-/// ASERT target calculation
-/// Target_raw = floor((parent_target * factor) >> q) / 65536
-/// Clamped to GENESIS_POW_LIMIT
-pub fn calculate_asert_target(parent_target: u64, schedule_offset: i64,
-                                genesis_pow_limit: u64) -> u64 {
-    use std::ops::Shr;
-    use std::ops::Shl;
-
-    if schedule_offset >= 0 {
-        let factor = calculate_asper_factor(0); // simplified
-        let shifted = parent_target.wrapping_mul(factor);
-        let result = shifted >> schedule_offset;
-        result / 65536
-    } else {
-        let neg_offset = -schedule_offset;
-        let result = parent_target >> neg_offset;
-        result / 65536
-    }
-}
-```
+The implemented ASERT code is in
+[`crates/vulkan-core/src/difficulty.rs`](../../crates/vulkan-core/src/difficulty.rs).
+It currently follows the Python oracle's fixed-point arithmetic and
+truncation-toward-zero behavior. The Euclidean-division formula described
+above is a v5 target, not yet active chain consensus. Do not copy the former
+`wallet/consensus/asert_difficulty.rs` prototype; it has been removed.
 
 ### 3.2 Vector Scenario Format
 Each scenario in `vectors/scenarios/` contains:

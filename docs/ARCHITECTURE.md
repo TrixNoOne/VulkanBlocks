@@ -7,7 +7,7 @@ Vulkan (VUL) is designed as a three-layer ecosystem:
 - **L2 Earth**: zero-confirmation relay with secp256k1 validation
 - **L2 Magma**: 2-of-2 HTLC state channels with CLTV
 - **Tokenomics target**: 12.68 VUL initial subsidy, 788,400-block eras with
-  3/4 decay, and a 32-billion-VUL hard cap
+  31/32 retention per era, and a 32-billion-VUL hard cap
 - **Fee burn target**: usage-driven EMA, K=8192, with a 5%-25% base range and
   a 30%-90% ceiling
 
@@ -26,8 +26,8 @@ reference/          Python consensus oracle and regression tests
 vectors/            Shared golden test vectors generated from the oracle
 docs/               Protocol and architecture documentation
 crates/vulkan-core/ Rust consensus primitives and PyO3 extension
-crates/vulkan-node/ Rust read-only genesis dashboard
-wallet/             Standalone legacy Rust prototype (not in the workspace)
+crates/vulkan-node/ Rust headless-capable node and read-only dashboard
+wallet/             Rust encrypted local wallet and P2PKH signer
 ```
 
 ## 3. Data Formats
@@ -84,7 +84,8 @@ See `docs/consensus.md` for full specification.
 ## 7. Emission
 
 - v5.0 target: 12.68 VUL (1,268,000,000 units)
-- 3/4 subsidy decay every 788,400 blocks
+- 31/32 retention per 788,400-block reward era with integer floor rounding
+- Subsidy reaches zero at era 570; total issuance is 319,901,114.0295 VUL
 - Total cap: 32 billion VUL
 - Cumulative emission tracked per block
 
@@ -115,8 +116,9 @@ status dashboard and a separate block-ingestion API. Chain state is
 in-memory; side-branch reorganization, persistence, peer networking, and
 mining are not yet ported. Unsupported script types fail closed.
 `reference/` remains the executable oracle until consensus discrepancies with
-the v5.0 target are resolved; do not treat the legacy `wallet/` prototype as
-consensus code.
+the v5.0 target are resolved. The wallet supports local key generation,
+encrypted storage, address derivation, and P2PKH input signing; UTXO discovery,
+coin selection, broadcast, and mnemonic recovery remain future work.
 
 ## 11. Testing Strategy
 

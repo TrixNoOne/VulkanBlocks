@@ -1,0 +1,22 @@
+{
+  "initial_subsidy_units": 1268000000,
+  "emission_era_blocks": 788400,
+  "retention_numerator": 31,
+  "retention_denominator": 32,
+  "subsidy_by_height": [
+    { "height": 0, "subsidy_units": 0 },
+    { "height": 1, "subsidy_units": 1268000000 },
+    { "height": 788400, "subsidy_units": 1268000000 },
+    { "height": 788401, "subsidy_units": 1228375000 },
+    { "height": 57553201, "subsidy_units": 124903451 },
+    { "height": 448599601, "subsidy_units": 1 },
+    { "height": 449388001, "subsidy_units": 0 }
+  ],
+  "issued_by_height": [
+    { "height": 0, "units": 0 },
+    { "height": 788400, "units": 999691200000000 },
+    { "height": 58341600, "units": 28937427228939600 },
+    { "height": 4294967295, "units": 31990111402950000 }
+  ],
+  "total_supply_units": 31990111402950000
+}

@@ -18,6 +18,13 @@ HALVING_INTERVAL = 1_051_200
 # 3_200_000_000_000_000_000 < 2^63 = 9_223_372_036_854_775_808.
 MAX_MONEY = 32_000_000_000 * UNITS_PER_VULCAN
 
+# Target v5 emission formula. Kept separate from the active oracle schedule
+# until the complete v5 consensus rules are activated together.
+V5_INITIAL_SUBSIDY = 1_268_000_000
+V5_EMISSION_ERA_BLOCKS = 788_400
+V5_SUBSIDY_RETENTION_NUMERATOR = 31
+V5_SUBSIDY_RETENTION_DENOMINATOR = 32
+
 
 def block_subsidy(
     height: int,
@@ -45,6 +52,59 @@ def block_subsidy(
     if era >= 64:
         return 0
     return initial_subsidy >> era
+
+
+def v5_block_subsidy(height: int) -> int:
+    """Target v5 subsidy, with 788,400 reward blocks per era."""
+    if not isinstance(height, int) or isinstance(height, bool) or height < 0:
+        raise ValueError("height must be a non-negative int")
+    if height == 0:
+        return 0
+    era = (height - 1) // V5_EMISSION_ERA_BLOCKS
+    subsidy = V5_INITIAL_SUBSIDY
+    for _ in range(era):
+        subsidy = (
+            subsidy
+            * V5_SUBSIDY_RETENTION_NUMERATOR
+            // V5_SUBSIDY_RETENTION_DENOMINATOR
+        )
+        if subsidy == 0:
+            break
+    return subsidy
+
+
+def v5_issued_through_height(height: int) -> int:
+    """Total target v5 subsidy issued from height 1 through *height*."""
+    if not isinstance(height, int) or isinstance(height, bool) or height < 0:
+        raise ValueError("height must be a non-negative int")
+    complete_eras, partial_era_blocks = divmod(height, V5_EMISSION_ERA_BLOCKS)
+    subsidy = V5_INITIAL_SUBSIDY
+    issued = 0
+    for _ in range(complete_eras):
+        issued += subsidy * V5_EMISSION_ERA_BLOCKS
+        subsidy = (
+            subsidy
+            * V5_SUBSIDY_RETENTION_NUMERATOR
+            // V5_SUBSIDY_RETENTION_DENOMINATOR
+        )
+        if subsidy == 0:
+            break
+    return issued + subsidy * partial_era_blocks
+
+
+def v5_total_supply_units() -> int:
+    """Total supply under the target v5 integer-rounded emission schedule."""
+    subsidy = V5_INITIAL_SUBSIDY
+    issued = 0
+    while subsidy:
+        issued += subsidy * V5_EMISSION_ERA_BLOCKS
+        subsidy = (
+            subsidy
+            * V5_SUBSIDY_RETENTION_NUMERATOR
+            // V5_SUBSIDY_RETENTION_DENOMINATOR
+        )
+    return issued
+
 
 # Un output coinbase e' spendibile solo dopo questo numero di blocchi.
 COINBASE_MATURITY = 100
