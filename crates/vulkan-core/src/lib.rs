@@ -1,8 +1,13 @@
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use sha2::{Sha256, Digest};
+use std::collections::HashSet;
 
 const MAX_MONEY: u64 = 32_000_000_000 * 100_000_000;
+const MAX_SCRIPT_SIZE: usize = 10_000;
+const MIN_COINBASE_SCRIPT_SIG: usize = 2;
+const MAX_COINBASE_SCRIPT_SIG: usize = 100;
+const UINT32_MAX: u64 = u32::MAX as u64;
 
 // Double SHA-256 hash
 fn double_sha256(data: &[u8]) -> Vec<u8> {
@@ -14,7 +19,7 @@ fn double_sha256(data: &[u8]) -> Vec<u8> {
     h2.finalize().to_vec()
 }
 
-// Varint encoding
+// Bitcoin-style canonical CompactSize encoding.
 fn encode_varint(value: u64) -> Vec<u8> {
     if value < 0xFD {
         return vec![value as u8];
@@ -34,25 +39,113 @@ fn encode_varint(value: u64) -> Vec<u8> {
     }
 }
 
-/// Read unsigned LEB128 varint from bytes at offset, returns (value, new_offset)
-fn read_varint(data: &[u8], offset: usize) -> Result<(u64, usize), String> {
-    if offset >= data.len() { return Err("offset out of bounds".to_string()); }
-    let b = data[offset];
-    if b < 0xFD {
-        Ok((b as u64, offset + 1))
-    } else if b == 0xFD {
-        if offset + 3 > data.len() { return Err("data too short".to_string()); }
-        let val = u16::from_le_bytes(data[offset+1..offset+3].try_into().map_err(|_| "")?);
-        Ok((val as u64, offset + 3))
-    } else if b == 0xFE {
-        if offset + 5 > data.len() { return Err("data too short".to_string()); }
-        let val = u32::from_le_bytes(data[offset+1..offset+5].try_into().map_err(|_| "")?);
-        Ok((val as u64, offset + 5))
-    } else {
-        if offset + 9 > data.len() { return Err("data too short".to_string()); }
-        let val = u64::from_le_bytes(data[offset+1..offset+9].try_into().map_err(|_| "")?);
-        Ok((val, offset + 9))
+struct ByteReader<'a> {
+    data: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> ByteReader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self { data, offset: 0 }
     }
+
+    fn read(&mut self, size: usize) -> Result<&'a [u8], String> {
+        let end = self.offset.checked_add(size).ok_or("data too short")?;
+        let bytes = self.data.get(self.offset..end).ok_or("data too short")?;
+        self.offset = end;
+        Ok(bytes)
+    }
+
+    fn read_u32(&mut self) -> Result<u32, String> {
+        Ok(u32::from_le_bytes(self.read(4)?.try_into().map_err(|_| "data too short")?))
+    }
+
+    fn read_u64(&mut self) -> Result<u64, String> {
+        Ok(u64::from_le_bytes(self.read(8)?.try_into().map_err(|_| "data too short")?))
+    }
+
+    fn read_varint(&mut self) -> Result<u64, String> {
+        let marker = self.read(1)?[0];
+        let value = match marker {
+            0x00..=0xFC => return Ok(marker as u64),
+            0xFD => u16::from_le_bytes(self.read(2)?.try_into().map_err(|_| "data too short")?) as u64,
+            0xFE => self.read_u32()? as u64,
+            0xFF => self.read_u64()?,
+        };
+        let minimum = match marker {
+            0xFD => 0xFD,
+            0xFE => 0x1_0000,
+            _ => 0x1_0000_0000,
+        };
+        if value < minimum {
+            return Err("non-canonical varint".to_string());
+        }
+        Ok(value)
+    }
+
+    fn read_bytes(&mut self) -> Result<Vec<u8>, String> {
+        let size = usize::try_from(self.read_varint()?).map_err(|_| "data too short")?;
+        Ok(self.read(size)?.to_vec())
+    }
+
+    fn expect_end(&self) -> Result<(), String> {
+        if self.offset == self.data.len() {
+            Ok(())
+        } else {
+            Err("trailing data".to_string())
+        }
+    }
+}
+
+fn encode_coinbase_height(height: u32) -> Vec<u8> {
+    let mut encoded = if height == 0 {
+        vec![0]
+    } else {
+        let bytes = height.to_le_bytes();
+        let mut size = bytes.len();
+        while size > 1 && bytes[size - 1] == 0 {
+            size -= 1;
+        }
+        let mut raw = bytes[..size].to_vec();
+        if raw[size - 1] & 0x80 != 0 {
+            raw.push(0);
+        }
+        let mut script = vec![raw.len() as u8];
+        script.extend_from_slice(&raw);
+        script
+    };
+    encoded.resize(encoded.len().max(MIN_COINBASE_SCRIPT_SIG), 0);
+    encoded
+}
+
+fn decode_coinbase_height(script_sig: &[u8]) -> Result<u32, String> {
+    if script_sig.len() < MIN_COINBASE_SCRIPT_SIG {
+        return Err("coinbase script_sig too short".to_string());
+    }
+    if script_sig.len() > MAX_COINBASE_SCRIPT_SIG {
+        return Err("coinbase script_sig too long".to_string());
+    }
+    let size = script_sig[0] as usize;
+    if size == 0 {
+        return Ok(0);
+    }
+    if size > 5 {
+        return Err("coinbase height missing".to_string());
+    }
+    let raw = script_sig.get(1..1 + size).ok_or("truncated coinbase height")?;
+    if raw[size - 1] & 0x80 != 0 {
+        return Err("negative coinbase height".to_string());
+    }
+    if raw == b"\x00" || (size > 1 && raw[size - 1] == 0 && raw[size - 2] & 0x80 == 0) {
+        return Err("non-minimal coinbase height".to_string());
+    }
+    if size == 5 && raw[4] != 0 {
+        return Err("coinbase height out of range".to_string());
+    }
+    let mut height_bytes = [0u8; 4];
+    let value_size = size.min(4);
+    height_bytes[..value_size].copy_from_slice(&raw[..value_size]);
+    Ok(u32::from_le_bytes(height_bytes))
 }
 
 // === TxIn ===
@@ -78,6 +171,9 @@ impl PyTxIn {
         }
         if sequence > 0xFFFFFFFF {
             return Err(pyo3::exceptions::PyValueError::new_err("sequence out of range"));
+        }
+        if script_sig.len() > MAX_SCRIPT_SIZE {
+            return Err(pyo3::exceptions::PyValueError::new_err("script_sig too large"));
         }
         Ok(PyTxIn {
             prev_txid,
@@ -112,19 +208,10 @@ impl PyTxIn {
 
     #[staticmethod]
     fn from_bytes(data: &PyBytes) -> PyResult<Self> {
-        let d = data.as_bytes();
-        if d.len() < 67 { return Err(pyo3::exceptions::PyValueError::new_err("invalid txin data")); }
-        let (sig_len, off) = read_varint(d, 35).map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
-        if off as usize + sig_len as usize + 4 > d.len() { 
-            return Err(pyo3::exceptions::PyValueError::new_err("invalid txin data")); 
-        }
-        let sig = d[off..off+sig_len as usize].to_vec();
-        Ok(PyTxIn {
-            prev_txid: d[0..32].to_vec(),
-            prev_index: u32::from_le_bytes(d[32..36].try_into().unwrap()),
-            script_sig: sig,
-            sequence: u32::from_le_bytes(d[d.len()-4..].try_into().unwrap()),
-        })
+        let mut reader = ByteReader::new(data.as_bytes());
+        let txin = read_txin(&mut reader).map_err(pyo3::exceptions::PyValueError::new_err)?;
+        reader.expect_end().map_err(pyo3::exceptions::PyValueError::new_err)?;
+        Ok(txin)
     }
 
     fn __str__(&self) -> String {
@@ -149,6 +236,9 @@ impl PyTxOut {
         if value > MAX_MONEY {
             return Err(pyo3::exceptions::PyValueError::new_err(format!("value {} exceeds MAX_MONEY {}", value, MAX_MONEY)));
         }
+        if script_pubkey.len() > MAX_SCRIPT_SIZE {
+            return Err(pyo3::exceptions::PyValueError::new_err("script_pubkey too large"));
+        }
         Ok(PyTxOut { value, script_pubkey })
     }
 
@@ -167,13 +257,10 @@ impl PyTxOut {
 
     #[staticmethod]
     fn from_reader(data: &PyBytes) -> PyResult<Self> {
-        let d = data.as_bytes();
-        if d.len() < 8 { return Err(pyo3::exceptions::PyValueError::new_err("invalid txout data")); }
-        let script_len = d[8] as usize;
-        if 9 + script_len > d.len() { return Err(pyo3::exceptions::PyValueError::new_err("invalid txout data")); }
-        let script = d[9..9+script_len].to_vec();
-        let value = u64::from_le_bytes(d[0..8].try_into().unwrap());
-        Ok(PyTxOut { value, script_pubkey: script })
+        let mut reader = ByteReader::new(data.as_bytes());
+        let txout = read_txout(&mut reader).map_err(pyo3::exceptions::PyValueError::new_err)?;
+        reader.expect_end().map_err(pyo3::exceptions::PyValueError::new_err)?;
+        Ok(txout)
     }
 
     fn __str__(&self) -> String {
@@ -234,7 +321,7 @@ impl PyTx {
 
     fn serialize(&self) -> Vec<u8> {
         let mut parts = vec![];
-        parts.extend_from_slice(&encode_varint(self.version as u64));
+        parts.extend_from_slice(&self.version.to_le_bytes());
         parts.extend_from_slice(&encode_varint(self.inputs.len() as u64));
         for txin in &self.inputs { parts.extend_from_slice(&txin.serialize()); }
         parts.extend_from_slice(&encode_varint(self.outputs.len() as u64));
@@ -245,25 +332,117 @@ impl PyTx {
 
     #[staticmethod]
     fn from_bytes(data: &PyBytes) -> PyResult<Self> {
-        let d = data.as_bytes();
-        if d.len() < 4 { return Err(pyo3::exceptions::PyValueError::new_err("transaction data too short")); }
-        Err(pyo3::exceptions::PyValueError::new_err("full from_bytes needs ByteReader implementation"))
+        parse_transaction(data.as_bytes()).map_err(pyo3::exceptions::PyValueError::new_err)
     }
 
     fn validate(&self) -> PyResult<()> {
         if self.inputs.is_empty() { return Err(pyo3::exceptions::PyValueError::new_err("transaction has no inputs")); }
         if self.outputs.is_empty() { return Err(pyo3::exceptions::PyValueError::new_err("transaction has no outputs")); }
-        for txin in &self.inputs {
-            if !txin.is_null() && txin.prev_txid == vec![0u8; 32] {
-                return Err(pyo3::exceptions::PyValueError::new_err("null prevout only allowed in coinbase"));
+        if self.is_coinbase() {
+            decode_coinbase_height(&self.inputs[0].script_sig)
+                .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        } else {
+            let mut outpoints = HashSet::new();
+            for txin in &self.inputs {
+                if txin.prev_txid == vec![0u8; 32] {
+                    return Err(pyo3::exceptions::PyValueError::new_err("null prevout only allowed in coinbase"));
+                }
+                if !outpoints.insert((txin.prev_txid.as_slice(), txin.prev_index)) {
+                    return Err(pyo3::exceptions::PyValueError::new_err("duplicate inputs"));
+                }
             }
         }
+        let mut total = 0u64;
+        for txout in &self.outputs {
+            total = total.checked_add(txout.value)
+                .filter(|value| *value <= MAX_MONEY)
+                .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("outputs exceed MAX_MONEY"))?;
+        }
         Ok(())
+    }
+
+    fn fee(&self, input_values: Vec<u64>) -> PyResult<u64> {
+        if input_values.len() != self.inputs.len() {
+            return Err(pyo3::exceptions::PyValueError::new_err("input_values length mismatch"));
+        }
+        let mut total_in = 0u64;
+        for value in input_values {
+            if value > MAX_MONEY {
+                return Err(pyo3::exceptions::PyValueError::new_err("input value out of range"));
+            }
+            total_in = total_in.checked_add(value)
+                .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("input value out of range"))?;
+        }
+        let total_out = self.outputs.iter().try_fold(0u64, |sum, txout| {
+            sum.checked_add(txout.value)
+        }).ok_or_else(|| pyo3::exceptions::PyValueError::new_err("outputs exceed MAX_MONEY"))?;
+        total_in.checked_sub(total_out)
+            .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("inputs below outputs"))
     }
 
     fn __str__(&self) -> String {
         format!("Tx({}, inputs={}, outputs={})", self.version, self.inputs.len(), self.outputs.len())
     }
+}
+
+fn read_txin(reader: &mut ByteReader<'_>) -> Result<PyTxIn, String> {
+    let prev_txid = reader.read(32)?.to_vec();
+    let prev_index = reader.read_u32()?;
+    let script_sig = reader.read_bytes()?;
+    if script_sig.len() > MAX_SCRIPT_SIZE {
+        return Err("script_sig too large".to_string());
+    }
+    let sequence = reader.read_u32()?;
+    Ok(PyTxIn { prev_txid, prev_index, script_sig, sequence })
+}
+
+fn read_txout(reader: &mut ByteReader<'_>) -> Result<PyTxOut, String> {
+    let value = reader.read_u64()?;
+    if value > MAX_MONEY {
+        return Err("value exceeds MAX_MONEY".to_string());
+    }
+    let script_pubkey = reader.read_bytes()?;
+    if script_pubkey.len() > MAX_SCRIPT_SIZE {
+        return Err("script_pubkey too large".to_string());
+    }
+    Ok(PyTxOut { value, script_pubkey })
+}
+
+fn parse_transaction(data: &[u8]) -> Result<PyTx, String> {
+    let mut reader = ByteReader::new(data);
+    let version = reader.read_u32()?;
+    let input_count = usize::try_from(reader.read_varint()?).map_err(|_| "data too short")?;
+    if input_count > reader.data.len().saturating_sub(reader.offset) / 41 {
+        return Err("data too short".to_string());
+    }
+    let mut inputs = Vec::with_capacity(input_count);
+    for _ in 0..input_count {
+        inputs.push(read_txin(&mut reader)?);
+    }
+    let output_count = usize::try_from(reader.read_varint()?).map_err(|_| "data too short")?;
+    if output_count > reader.data.len().saturating_sub(reader.offset) / 9 {
+        return Err("data too short".to_string());
+    }
+    let mut outputs = Vec::with_capacity(output_count);
+    for _ in 0..output_count {
+        outputs.push(read_txout(&mut reader)?);
+    }
+    let lock_time = reader.read_u32()?;
+    reader.expect_end()?;
+    Ok(PyTx { version, inputs, outputs, lock_time })
+}
+
+#[pyfunction]
+fn encode_coinbase_height_py(height: u64) -> PyResult<Vec<u8>> {
+    if height > UINT32_MAX {
+        return Err(pyo3::exceptions::PyValueError::new_err("height out of range"));
+    }
+    Ok(encode_coinbase_height(height as u32))
+}
+
+#[pyfunction]
+fn decode_coinbase_height_py(script_sig: &PyBytes) -> PyResult<u32> {
+    decode_coinbase_height(script_sig.as_bytes()).map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
 // === Module initializer ===
@@ -272,6 +451,8 @@ impl PyTx {
 fn vulkan_core(_py: pyo3::Python, m: &pyo3::types::PyModule) -> PyResult<()> {
     m.add_wrapped(wrap_pyfunction!(double_sha256_py))?;
     m.add_wrapped(wrap_pyfunction!(encode_varint_py))?;
+    m.add_wrapped(wrap_pyfunction!(encode_coinbase_height_py))?;
+    m.add_wrapped(wrap_pyfunction!(decode_coinbase_height_py))?;
     m.add_wrapped(wrap_pyfunction!(transaction_from_bytes))?;
     m.add_class::<PyTxIn>()?;
     m.add_class::<PyTxOut>()?;
@@ -296,9 +477,104 @@ fn encode_varint_py(value: u64) -> Vec<u8> {
 
 #[pyfunction]
 fn transaction_from_bytes(data: &PyBytes) -> PyResult<PyTx> {
-    let d = data.as_bytes();
-    if d.len() < 4 {
-        return Err(pyo3::exceptions::PyValueError::new_err("transaction data too short"));
+    parse_transaction(data.as_bytes()).map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spend() -> PyTx {
+        PyTx {
+            version: 2,
+            inputs: vec![PyTxIn {
+                prev_txid: vec![0x11; 32],
+                prev_index: 3,
+                script_sig: vec![0xab; 253],
+                sequence: u32::MAX,
+            }],
+            outputs: vec![PyTxOut {
+                value: 1234,
+                script_pubkey: vec![0x51],
+            }],
+            lock_time: 42,
+        }
     }
-    Err(pyo3::exceptions::PyValueError::new_err("full from_bytes needs ByteReader implementation"))
+
+    #[test]
+    fn compact_size_is_canonical() {
+        for value in [0, 0xFC, 0xFD, 0xFFFF, 0x1_0000, u32::MAX as u64, 0x1_0000_0000, u64::MAX] {
+            let encoded = encode_varint(value);
+            assert_eq!(ByteReader::new(&encoded).read_varint().unwrap(), value);
+        }
+        for encoded in [
+            &[0xFD, 0xFC, 0x00][..],
+            &[0xFE, 0xFF, 0xFF, 0x00, 0x00][..],
+            &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0][..],
+        ] {
+            assert!(ByteReader::new(encoded).read_varint().is_err());
+        }
+    }
+
+    #[test]
+    fn transaction_roundtrips_with_fixed_width_version_and_long_scripts() {
+        let tx = spend();
+        let encoded = tx.serialize();
+        assert_eq!(&encoded[..4], &[2, 0, 0, 0]);
+        let decoded = parse_transaction(&encoded).unwrap();
+        assert_eq!(decoded.version, tx.version);
+        assert_eq!(decoded.inputs[0].script_sig, tx.inputs[0].script_sig);
+        assert_eq!(decoded.outputs[0].value, tx.outputs[0].value);
+        assert_eq!(decoded.serialize(), encoded);
+    }
+
+    #[test]
+    fn transaction_rejects_noncanonical_lengths_and_trailing_data() {
+        let encoded = spend().serialize();
+        let mut trailing = encoded.clone();
+        trailing.push(0);
+        assert!(parse_transaction(&trailing).is_err());
+
+        let mut noncanonical = encoded;
+        noncanonical.splice(4..5, [0xFD, 1, 0]);
+        assert!(parse_transaction(&noncanonical).is_err());
+    }
+
+    #[test]
+    fn coinbase_height_roundtrips_and_rejects_nonminimal_encoding() {
+        for height in [0, 1, 127, 128, 255, 256, 0xFFFF, 0x10000, 1 << 31, u32::MAX] {
+            assert_eq!(decode_coinbase_height(&encode_coinbase_height(height)).unwrap(), height);
+        }
+        assert!(decode_coinbase_height(&[2, 1, 0]).is_err());
+        assert!(decode_coinbase_height(&[1, 0]).is_err());
+    }
+
+    #[test]
+    fn transaction_validation_checks_outpoints_and_totals() {
+        let duplicate = PyTx {
+            inputs: vec![
+                PyTxIn { prev_txid: vec![1; 32], prev_index: 0, script_sig: vec![], sequence: u32::MAX },
+                PyTxIn { prev_txid: vec![1; 32], prev_index: 0, script_sig: vec![], sequence: u32::MAX },
+            ],
+            ..spend()
+        };
+        assert!(duplicate.validate().is_err());
+
+        let over_limit = PyTx {
+            outputs: vec![
+                PyTxOut { value: MAX_MONEY, script_pubkey: vec![] },
+                PyTxOut { value: 1, script_pubkey: vec![] },
+            ],
+            ..spend()
+        };
+        assert!(over_limit.validate().is_err());
+    }
+
+    #[test]
+    fn fee_checks_input_amounts() {
+        let tx = spend();
+        assert_eq!(tx.fee(vec![2000]).unwrap(), 766);
+        assert!(tx.fee(vec![1000]).is_err());
+        assert!(tx.fee(vec![]).is_err());
+    }
 }

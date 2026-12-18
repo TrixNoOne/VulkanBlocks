@@ -33,6 +33,7 @@ pkg/
 .vscode/
 *.swp
 *.swo
+/plan.md
 
 # OS
 Thumbs.db
