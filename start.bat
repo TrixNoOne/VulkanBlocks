@@ -1,6 +1,6 @@
 @echo off
 echo ==========================================
-echo  VULKAN BLOCKS - Original Project (All 5 Phases)
+echo  VULKAN BLOCKS
 echo ==========================================
 echo.
 echo Starting Vulkan Blocks...
@@ -14,30 +14,26 @@ if exist "README.md" (
 )
 
 echo.
-echo Checking phase plan files...
-if exist "PHASE_1_PLAN.md" echo [OK] Phase 1 Plan found
-if exist "PHASE_2_PLAN.md" echo [OK] Phase 2 Plan found
-if exist "PHASE_3_PLAN.md" echo [OK] Phase 3 Plan found
-if exist "PHASE_4_PLAN.md" echo [OK] Phase 4 Plan found
-
-echo.
-echo Checking Python daemon...
-if exist "python\vulkan\node\main.py" (
-    echo [OK] Python daemon found
+echo Checking Rust workspace...
+if exist "Cargo.toml" (
+    echo [OK] Cargo.toml found
 ) else (
-    echo [WARNING] Python daemon not found in expected location
+    echo [ERROR] Cargo.toml not found
+    pause
+    exit /b 1
 )
 
 echo.
-echo Checking Rust build...
-if exist "Cargo.lock" (
-    echo [OK] Cargo.lock found
-) else (
-    echo [WARNING] Cargo.lock not found
+echo Starting Rust dashboard...
+where cargo >nul 2>nul
+if errorlevel 1 (
+    echo [ERROR] Cargo not found. Install Rust with rustup first.
+    pause
+    exit /b 1
 )
-
-echo.
-echo ==========================================
-echo  Vulkan Blocks setup complete!
-echo ==========================================
-pause
+cargo run -p vulkan-node
+if errorlevel 1 (
+    echo [ERROR] Vulkan Rust dashboard failed to start.
+    pause
+    exit /b 1
+)

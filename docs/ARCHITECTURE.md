@@ -1,29 +1,33 @@
-# Vulkan Architecture
+# Vulkan v5.0 Architecture
 
 ## 1. Overview and Design Goals
 
-Vulkan (VUL) is a minimal blockchain implementation with:
-- **Fixed emission**: 3.1452 VUL per block, halving every 1,051,200 blocks
-- **Cap**: 32 billion VUL total supply
-- **No premine, no admin keys**: consensus parameters are frozen in code
-- **ASERT difficulty**: per-block retarget using integer-only arithmetic
-- **UTXO model**: script-based (P2PKH, HTLC with CLTV)
-- **Fork choice**: cumulative work, not chain length
-- **Atomic reorgs**: undo data enables rollback to common ancestor
+Vulkan (VUL) is designed as a three-layer ecosystem:
+- **L1 Magma Core**: UTXO settlement, Double SHA-512 PoW, per-block ASERT
+- **L2 Earth**: zero-confirmation relay with secp256k1 validation
+- **L2 Magma**: 2-of-2 HTLC state channels with CLTV
+- **Tokenomics target**: 12.68 VUL initial subsidy, 788,400-block eras with
+  3/4 decay, and a 32-billion-VUL hard cap
+- **Fee burn target**: usage-driven EMA, K=8192, with a 5%-25% base range and
+  a 30%-90% ceiling
+
+These are the v5.0 design targets supplied for the project. The current Python
+oracle and shared vectors still encode older emission and ASERT rounding
+rules; see the compatibility warning in the root README and
+`docs/consensus.md`.
 
 ## 2. Repository Structure
 
 ```
-reference/          Frozen oracle (Python consensus implementation)
+reference/          Python consensus oracle and regression tests
   core/             Consensus modules (params, tx, block, script, difficulty, genesis, address, chain, storage)
-  tests/            Test suite (358+ tests)
+  tests/            Test suite (426 tests)
   tools/            export_vectors.py, export_scenarios.py
-vectors/            Golden test vectors generated from the oracle
-docs/               Specifications (consensus.md, rpc.md, architecture.md)
-scripts/            Operational scripts
-python/vulkan/      Python wrapper (RPC client, node manager, wallet, CLI)
-crates/             Rust implementation (vulkan-core, vulkan-py, vulkan-node, vulkan-miner, vulkan-wasm)
-web/                Static frontend
+vectors/            Shared golden test vectors generated from the oracle
+docs/               Protocol and architecture documentation
+crates/vulkan-core/ Rust consensus primitives and PyO3 extension
+crates/vulkan-node/ Rust read-only genesis dashboard
+wallet/             Standalone legacy Rust prototype (not in the workspace)
 ```
 
 ## 3. Data Formats
@@ -73,14 +77,14 @@ See `docs/consensus.md` for full specification.
 
 - Per-block retarget using integer-only arithmetic
 - `exponent = ((t_parent - t_a) - TARGET_SPACING * (h - h_a - 1)) * 65536 // HALF_LIFE`
-- Truncated division (toward zero)
+- v5.0 target: Euclidean division; current oracle: truncated toward zero
 - Cubic polynomial approximation for fractional part
 - Result clamped to [MIN_TARGET, pow_limit]
 
 ## 7. Emission
 
-- Initial subsidy: 3.1452 VUL (314,520,000 units)
-- Halving every 1,051,200 blocks
+- v5.0 target: 12.68 VUL (1,268,000,000 units)
+- 3/4 subsidy decay every 788,400 blocks
 - Total cap: 32 billion VUL
 - Cumulative emission tracked per block
 
@@ -102,7 +106,18 @@ OP_CHECKLOCKTIMEVERIFY.
 - Fork choice by cumulative work
 - Checkpoint protection against deep forks
 
-## 10. Testing Strategy
+## 10. Current Rust Migration Status
+
+The Rust workspace implements transaction and address primitives, block
+header serialization and hashing, ASERT arithmetic, consensus parameters, and
+verified genesis data. `vulkan-node` exposes only a read-only dashboard of
+that genesis state. Full block validation, chain state, UTXO execution,
+persistence, reorganization, networking, and mining are not yet ported.
+`reference/` remains the executable oracle until consensus discrepancies with
+the v5.0 target are resolved; do not treat the legacy `wallet/` prototype as
+consensus code.
+
+## 11. Testing Strategy
 
 - Unit tests: each module tested independently
 - Differential tests: Python oracle vs Rust implementation
@@ -111,7 +126,7 @@ OP_CHECKLOCKTIMEVERIFY.
 - Golden vectors: tools/export_vectors.py
 - Localnet: multi-node integration tests
 
-## 11. Known Limitations
+## 12. Known Limitations
 
 - Python reference is the oracle; Rust implementation is in progress
 - No external security audit yet

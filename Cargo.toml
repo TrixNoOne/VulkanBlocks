@@ -1,0 +1,9 @@
+[workspace]
+members = ["crates/vulkan-core", "crates/vulkan-node"]
+exclude = ["wallet"]
+default-members = ["crates/vulkan-core"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.85"

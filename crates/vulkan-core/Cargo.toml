@@ -1,21 +1,23 @@
 [package]
 name = "vulkan-core"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
-pyo3 = { version = "0.20", features = ["extension-module"] }
+pyo3 = "0.30"
 sha2 = "0.10"
 k256 = { version = "0.13", features = ["ecdsa", "sha256", "pkcs8"] }
-argon2 = "0.5"
-chacha20poly1305 = "0.10"
-num-bigint = "0.4"
-rusqlite = { version = "0.31", features = ["bundled"], optional = true }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-thiserror = "1.0"
+bs58 = "0.5"
 hex = "0.4"
+num-bigint = "0.4"
+num-traits = "0.2"
+ripemd = "0.1"
+
+[dev-dependencies]
+serde_json = "1.0"
 
 [lib]
 name = "vulkan_core"
 path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]

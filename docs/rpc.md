@@ -1,9 +1,10 @@
-# Vulkan JSON-RPC HTTP Contract
+# Proposed Vulkan JSON-RPC Contract (Not Implemented)
 
-This document is the stable JSON-RPC 2.0 over HTTP contract for a Vulkan node.
-It is intended to be given to client and integration developers. Field names
-and error codes are frozen once published; changes require a new version of
-this document.
+This document is a proposal for a future JSON-RPC 2.0 interface. None of the
+methods below are served by the current Rust node. The current executable
+exposes only the read-only dashboard, `GET /api/v1/status`, and `GET /healthz`;
+see [the implemented API reference](wiki/api-reference.md). Do not build
+clients against this draft as though it were a live service.
 
 ## Transport
 

@@ -18,7 +18,6 @@ build/
 
 # Rust
 target/
-Cargo.lock
 
 # Node
 node_modules/
@@ -34,6 +33,12 @@ pkg/
 *.swp
 *.swo
 /plan.md
+/PHASE_*_PLAN.md
+PHASE_1_PLAN.md
+PHASE_2_PLAN.md
+PHASE_3_PLAN.md
+PHASE_4_PLAN.md
+/PROGRESS.md
 
 # OS
 Thumbs.db

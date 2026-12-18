@@ -4,6 +4,13 @@ This document defines the consensus rules, reason codes, and `utxo_set_hash`
 for the Vulkan blockchain. It is the single source of truth for the Python
 oracle (`reference/`) and the Rust implementation (`crates/vulkan-core`).
 
+**Compatibility warning:** these values describe the currently executable
+Python oracle and its shared vectors, not the updated v5.0 targets in the root
+README. In particular, the v5.0 description specifies a different subsidy,
+emission interval, and ASERT division rule. Those changes are not implemented
+or reconciled here; do not treat this document or the genesis-only dashboard
+as a v5.0 production consensus implementation.
+
 ## Consensus Rules
 
 ### Block validation (`accept_block`)

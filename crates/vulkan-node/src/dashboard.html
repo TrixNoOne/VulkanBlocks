@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Vulkan Node Status</title>
+    <style>
+      :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10141c; color: #eef2f8; }
+      body { margin: 0 auto; max-width: 900px; padding: 2rem 1.25rem; }
+      h1 { margin-bottom: .25rem; }
+      .muted { color: #aab5c5; }
+      .notice { margin: 1.5rem 0; padding: 1rem; border: 1px solid #d5a333; border-radius: .6rem; background: #302714; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .8rem; }
+      .card { padding: 1rem; border: 1px solid #303a4a; border-radius: .6rem; background: #181f2a; }
+      .label { color: #aab5c5; font-size: .85rem; text-transform: uppercase; }
+      .value { display: block; margin-top: .35rem; font-size: 1.1rem; overflow-wrap: anywhere; }
+      h2 { margin-top: 2rem; }
+      pre { padding: 1rem; overflow: auto; border: 1px solid #303a4a; border-radius: .6rem; background: #181f2a; white-space: pre-wrap; overflow-wrap: anywhere; }
+      #connection { margin-top: 1rem; }
+    </style>
+  </head>
+  <body>
+    <h1>Vulkan Node</h1>
+    <p class="muted">Rust-first, read-only node status dashboard</p>
+    <div class="notice">
+      <strong>Genesis-only prototype.</strong>
+      Read-only public status. This process verifies the embedded mainnet
+      genesis header only; it does not synchronize blocks, validate
+      transactions, maintain a mempool, or mine. Do not treat it as a
+      production blockchain node.
+    </div>
+    <h2>Node and chain</h2>
+    <main id="chain" class="grid" aria-live="polite"></main>
+    <h2>Genesis block and proof of work</h2>
+    <main id="genesis" class="grid"></main>
+    <h2>Validation and services</h2>
+    <main id="validation" class="grid"></main>
+    <h2>Consensus parameters and compatibility</h2>
+    <main id="consensus" class="grid"></main>
+    <h2>Full status response</h2>
+    <pre id="raw" aria-live="polite">Loading…</pre>
+    <p id="connection" class="muted">Loading node status…</p>
+    <script>
+      const groups = [
+        ["chain", {
+          "Node": "node.name", "Version": "node.version", "Network": "node.network",
+          "Started (Unix)": "node.started_at_unix", "Uptime (seconds)": "uptime_seconds",
+          "State": "chain.state", "Known height": "chain.height",
+          "Known blocks": "chain.known_blocks", "Tip hash": "chain.tip_hash",
+          "Synchronization": "chain.synchronization", "Peer count": "chain.peer_count",
+          "Mempool transactions": "chain.mempool_transactions"
+        }],
+        ["genesis", {
+          "Verified": "genesis.verified", "Height": "genesis.height",
+          "Header version": "genesis.version", "Hash": "genesis.hash",
+          "Previous hash": "genesis.previous_hash", "Merkle root": "genesis.merkle_root",
+          "Timestamp (Unix)": "genesis.timestamp_unix", "Nonce": "genesis.nonce",
+          "Target (decimal)": "genesis.target_decimal", "Target (hex)": "genesis.target_hex",
+          "PoW value (decimal)": "genesis.proof_of_work_decimal",
+          "PoW value (hex)": "genesis.proof_of_work_hex", "Block work": "genesis.block_work"
+        }],
+        ["validation", {
+          "Genesis header": "validation.genesis_header",
+          "Subsequent headers": "validation.subsequent_headers",
+          "Block transactions": "validation.block_transactions",
+          "Scripts and UTXO": "validation.scripts_and_utxo",
+          "Persistent storage": "validation.persistent_storage",
+          "Fork choice / reorgs": "validation.fork_choice_and_reorgs",
+          "Peer network": "validation.peer_network", "Mining": "validation.mining",
+          "Layer 2": "validation.layer_two"
+        }],
+        ["consensus", {
+          "Compatibility": "consensus.compatibility",
+          "Header size (bytes)": "consensus.header_size_bytes",
+          "Proof of work": "consensus.proof_of_work",
+          "Target spacing (seconds)": "consensus.target_spacing_seconds",
+          "ASERT half-life (seconds)": "consensus.asert_half_life_seconds",
+          "Genesis PoW limit": "consensus.genesis_pow_limit_decimal",
+          "Coinbase maturity (blocks)": "consensus.coinbase_maturity_blocks",
+          "Max block size (bytes)": "consensus.max_block_size_bytes",
+          "Max money (units)": "consensus.max_money_units",
+          "Oracle subsidy (units)": "consensus.oracle_initial_subsidy_units",
+          "Oracle emission interval": "consensus.oracle_halving_interval_blocks",
+          "Oracle ASERT division": "consensus.oracle_asert_division",
+          "v5 target subsidy (units)": "consensus.v5_target_initial_subsidy_units",
+          "v5 target era": "consensus.v5_target_emission_era_blocks",
+          "v5 target ASERT division": "consensus.v5_target_asert_division"
+        }]
+      ];
+      const get = (object, path) => path.split(".").reduce((value, key) => value?.[key], object);
+      function render(target, values, data) {
+        const container = document.querySelector(`#${target}`);
+        container.replaceChildren(...Object.entries(values).map(([label, path]) => {
+          const card = document.createElement("section");
+          card.className = "card";
+          const heading = document.createElement("span");
+          heading.className = "label";
+          heading.textContent = label;
+          const value = document.createElement("strong");
+          value.className = "value";
+          const content = get(data, path);
+          value.textContent = content === null ? "not available" : String(content);
+          card.append(heading, value);
+          return card;
+        }));
+      }
+      async function refresh() {
+        const connection = document.querySelector("#connection");
+        try {
+          const response = await fetch("/api/v1/status", { cache: "no-store" });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const data = await response.json();
+          for (const [target, values] of groups) render(target, values, data);
+          document.querySelector("#raw").textContent = JSON.stringify(data, null, 2);
+          connection.textContent = `Connected · ${data.node.name} ${data.node.version} · refreshed ${new Date().toLocaleTimeString()}`;
+        } catch (error) {
+          connection.textContent = `Status unavailable: ${error.message}`;
+        }
+      }
+      refresh();
+      window.setInterval(refresh, 5000);
+    </script>
+  </body>
+</html>

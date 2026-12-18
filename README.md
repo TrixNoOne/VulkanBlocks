@@ -1,29 +1,104 @@
 # Vulkan v5.0 Magma Core Ecosystem
 
-## Overview
-Vulkan (VUL) is a privacy-focused, ASERT-difficulty blockchain with a triple-layer architecture:
-- **L1 Magma Core**: Settlement layer with UTXO model, Double SHA-512 PoW, ASERT difficulty adjustment
-- **L2 Earth Layer**: Instant Zero-Conf relay for P2P transactions
-- **L2 Magma Layer**: High-TPS payment channels with HTLC state channels
+Vulkan (VUL) is a privacy-focused blockchain design with a UTXO settlement
+layer, Double SHA-512 proof of work, ASERT difficulty, and two Layer 2 systems.
+The Rust workspace is the primary application; Python is retained under
+`reference/` as a consensus oracle and development failsafe.
 
-### Tokenomics
-- **Initial Subsidy**: 12.68 VUL per block (1,268,000,000 vulkano)
-- **Emission Era**: 788,400 blocks (~3 years) with 3/4 decay per era
-- **Hard Cap**: 32,000,000,000 VUL (3.2 � 10^18 vulkano)
-- **Final Supply**: ~319.9M VUL (~1% of cap) after era 73
+## Architecture
 
-### Consensus
-- **PoW**: Double SHA-512 with ASERT v5.0 difficulty adjustment
-- **Target**: 120 second block time
-- **Difficulty**: Radix 65536 exponential interpolation with Euclidean division for anti-fork parity
-- **Fee Burn**: Usage-driven EMA-based burn (K=8192, 5%->25% range, 30%->90% ceiling)
+- **L1 Magma Core**: UTXO settlement, Double SHA-512 PoW, and per-block ASERT.
+- **L2 Earth**: zero-confirmation transaction relay with secp256k1 signature
+  validation.
+- **L2 Magma**: 2-of-2 HTLC payment channels using
+  `OP_CHECKLOCKTIMEVERIFY`.
 
-### Layer 2
-- **L2 Earth**: Zero-Confirmation instant relay with secp256k1 signature validation
-- **L2 Magma**: 2-of-2 HTLC state channels with OP_CHECKLOCKTIMEVERIFY
+The L1 block header is 184 bytes: version, height, 64-byte previous hash,
+32-byte Merkle root, timestamp, 64-byte target, and nonce. Transaction IDs use
+double SHA-256. Mainnet and testnet P2PKH addresses use Base58Check version
+bytes `0x56` and `0x74`; coinbase outputs mature after 100 blocks.
 
-### Technical Details
-- **Block Header**: 184 bytes (version, height, prev_hash, merkle_root, timestamp, target, nonce)
-- **Address**: Base58Check with version byte 0x56 (mainnet), 0x74 (testnet)
-- **Maturity**: 100 blocks for coinbase
-- **Max Money**: 32,000,000,000 VUL = 3.2 � 10^18 vulkano
+## v5.0 tokenomics and consensus targets
+
+- Initial subsidy: **12.68 VUL** (1,268,000,000 vulkano)
+- Emission era: **788,400 blocks**, with 3/4 subsidy decay per era
+- Hard cap: **32,000,000,000 VUL** (3.2 × 10^18 vulkano)
+- Stated final supply: approximately **319.9M VUL** after era 73
+- Target spacing: **120 seconds**
+- Difficulty: radix-65536 ASERT interpolation using Euclidean division
+- Fee burn: usage-driven EMA (K=8192), with a 5%-25% base range and a
+  30%-90% ceiling
+
+## Implementation status
+
+The Rust core includes transaction encoding/validation primitives, address
+support, 184-byte block headers, Double SHA-512 hashing and proof-of-work
+checks, ASERT arithmetic, consensus parameter helpers, and verification of
+the embedded mainnet genesis header. `vulkan-node` serves a read-only
+dashboard and JSON status endpoint based on that verified genesis.
+
+**The dashboard is a genesis-only prototype, not a syncing or validating
+node.** UTXO execution, full block acceptance, persistent chain storage, fork
+choice/reorganizations, networking, mining, fee-burn accounting, and both
+Layer 2 systems are not implemented in Rust.
+
+**Consensus compatibility is unresolved:** the existing Python oracle and
+shared fixtures currently define a 3.1452 VUL subsidy with 1,051,200-block
+halvings and ASERT division truncated toward zero. These differ from the v5.0
+targets above. Rust's primitive ports currently match the Python oracle;
+do not use them to launch a v5.0 public network until the specification and
+oracle are reconciled and new differential vectors are approved.
+
+See [docs/consensus.md](docs/consensus.md) for the behavior encoded by the
+current oracle and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
+implementation structure.
+
+## Run the Rust dashboard
+
+Install the stable Rust toolchain using rustup. The public, read-only
+dashboard binds to all interfaces on port 8080 by default:
+
+```sh
+source "$HOME/.cargo/env"
+cargo run -p vulkan-node
+```
+
+Open <http://127.0.0.1:8080/> locally or use the server's public address.
+The dashboard exposes detailed status, verified genesis-header fields, proof
+of work, consensus parameters, and implementation readiness. Read-only
+endpoints are:
+
+- `GET /` — browser dashboard
+- `GET /api/v1/status` — node and genesis status as JSON
+- `GET /healthz` — process health
+
+Set `VULKAN_BIND` to change the listen address. The dashboard has no
+authentication and exposes status only; it has no controls to edit state or
+tune node behavior. Do not add sensitive data to the status payload.
+
+## Development setup
+
+Python 3.12 is used for the retained oracle and PyO3 tests:
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt maturin
+```
+
+Run Rust checks:
+
+```sh
+source "$HOME/.cargo/env"
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check
+```
+
+The oracle tests remain useful for regression checks:
+
+```sh
+cd reference
+../.venv/bin/python -m pytest
+```
+
+`wallet/` remains a standalone legacy prototype outside the workspace.
