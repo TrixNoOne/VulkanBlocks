@@ -112,9 +112,10 @@ OP_CHECKLOCKTIMEVERIFY.
 The Rust workspace implements transaction and address primitives, block
 serialization and structural checks, ASERT arithmetic, consensus parameters,
 and active-chain block/UTXO validation. `vulkan-node` serves a read-only
-status dashboard and a separate block-ingestion API. Chain state is
-in-memory; side-branch reorganization, persistence, peer networking, and
-mining are not yet ported. Unsupported script types fail closed.
+status dashboard and a separate block-ingestion API. Accepted blocks are
+stored in an append-only journal and replayed at startup; side-branch
+reorganization, peer networking, and mining are not yet ported. Unsupported
+script types fail closed.
 `reference/` remains the executable oracle until consensus discrepancies with
 the v5.0 target are resolved. The wallet supports local key generation,
 encrypted storage, address derivation, and P2PKH input signing; UTXO discovery,

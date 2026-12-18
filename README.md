@@ -39,14 +39,16 @@ support, 184-byte block headers, Double SHA-512 hashing and proof-of-work
 checks, ASERT arithmetic, consensus parameter helpers, and verification of
 the embedded mainnet genesis header. `vulkan-node` serves a read-only
 dashboard with live state from the Rust active-chain validator. It can accept
-blocks through a separate ingestion API; accepted blocks are held in memory.
+blocks through a separate ingestion API; accepted blocks are durably recorded
+and replayed on startup.
 
 **This is an early integration, not a production or syncing node.** Block
-acceptance is linear-only and in-memory. Peer networking, persistence,
-side-branch fork choice/reorganizations, mining, fee-burn accounting, and both
-Layer 2 systems are not implemented in Rust. Unsupported script types fail
-closed; the current script engine supports P2PKH, OP_TRUE, and oracle-
-compatible HTLC/CLTV, but not complete Layer 2 channels.
+acceptance is linear-only; the append-only block journal rebuilds the active
+chain state at startup but does not support side-branch fork choice or
+reorganizations. Peer networking, mining, fee-burn accounting, and both Layer
+2 systems are not implemented in Rust. Unsupported script types fail closed;
+the current script engine supports P2PKH, OP_TRUE, and oracle-compatible
+HTLC/CLTV, but not complete Layer 2 channels.
 
 **Consensus compatibility is unresolved:** the existing Python oracle and
 shared fixtures currently define a 3.1452 VUL subsidy with 1,051,200-block
@@ -79,9 +81,12 @@ status endpoints are read-only:
 - `GET /healthz` — process health
 
 `POST /api/v1/blocks` is a separate unauthenticated block-ingestion API; it
-does not add controls to the dashboard. State is not persisted across
-restarts. Set `VULKAN_BIND` to change the listen address. Consider network
-access controls before exposing the ingestion endpoint publicly.
+does not add controls to the dashboard. Accepted blocks are appended and
+synced to `./vulkan-data/blocks.dat` by default, then revalidated to rebuild
+the chain on restart. Set `VULKAN_DATA_DIR` to change the data directory and
+`VULKAN_BIND` to change the listen address. Consider network access controls
+before exposing the ingestion endpoint publicly. The journal is linear-only
+and is not a substitute for reorg-capable production storage.
 
 ## Create and use a local wallet
 

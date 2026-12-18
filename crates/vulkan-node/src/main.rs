@@ -1,3 +1,5 @@
+mod block_store;
+
 use axum::{
     extract::State,
     http::{Response, StatusCode},
@@ -5,10 +7,12 @@ use axum::{
     routing::get,
     Json, Router,
 };
+use block_store::BlockStore;
 use serde::{Deserialize, Serialize};
 use std::{
     error::Error,
     net::SocketAddr,
+    path::PathBuf,
     sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -25,6 +29,7 @@ use vulkan_core::{
 
 struct AppState {
     chain: Mutex<Chain>,
+    storage: Option<Mutex<BlockStore>>,
     genesis: GenesisInfo,
     network: &'static str,
     started_at_unix: u64,
@@ -146,12 +151,17 @@ impl IntoResponse for ApiError {
     }
 }
 
-fn app(chain: Chain, network: &'static str) -> Result<Router, Box<dyn Error>> {
+fn app(
+    chain: Chain,
+    network: &'static str,
+    storage: Option<BlockStore>,
+) -> Result<Router, Box<dyn Error>> {
     let genesis = chain.genesis().clone();
     let genesis = genesis_info(&genesis);
     let started_at_unix = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let state = Arc::new(AppState {
         chain: Mutex::new(chain),
+        storage: storage.map(Mutex::new),
         genesis,
         network,
         started_at_unix,
@@ -221,7 +231,11 @@ fn node_status(state: &AppState, snapshot: ChainSnapshot) -> NodeStatus {
             subsequent_headers: "active linear extension",
             block_transactions: "UTXO validation enabled",
             scripts_and_utxo: "P2PKH, OP_TRUE, and HTLC/CLTV supported; other scripts fail closed",
-            persistent_storage: "in-memory only",
+            persistent_storage: if state.storage.is_some() {
+                "append-only block log; replayed on startup"
+            } else {
+                "disabled"
+            },
             fork_choice_and_reorgs: "not-implemented",
             peer_network: "not-implemented",
             mining: "not-implemented",
@@ -286,7 +300,18 @@ async fn submit_block(
         .as_secs();
     let block_hash = hex::encode(block.block_hash());
     let mut chain = state.chain.lock().await;
-    let result: AcceptResult = chain.accept_block(block, now);
+    let result: AcceptResult = match &state.storage {
+        Some(storage) => {
+            let mut storage = storage.lock().await;
+            chain.accept_block_with_persistence(block, now, |block| {
+                storage.append(block).map_err(|error| error.to_string())
+            })
+        }
+        None => chain.accept_block(block, now),
+    };
+    if result.status == vulkan_core::chain::AcceptStatus::StorageError {
+        return Err(ApiError(StatusCode::INTERNAL_SERVER_ERROR, result.reason));
+    }
     Ok(Json(SubmitBlockResponse {
         status: result.status.as_str(),
         reason: result.reason,
@@ -303,11 +328,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .parse()
         .map_err(|error| format!("invalid VULKAN_BIND value {bind:?}: {error}"))?;
     let config = ChainConfig::mainnet().map_err(std::io::Error::other)?;
-    let chain = Chain::new(config).map_err(std::io::Error::other)?;
+    let mut chain = Chain::new(config).map_err(std::io::Error::other)?;
+    let data_dir = std::env::var_os("VULKAN_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("./vulkan-data"));
+    let mut storage = BlockStore::open(&data_dir.join("blocks.dat"))?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    storage.replay(&mut chain, now)?;
     let listener = TcpListener::bind(address).await?;
     println!("Vulkan status dashboard listening at http://{address}");
-    println!("Validated mainnet genesis; block submission is enabled in memory");
-    axum::serve(listener, app(chain, "mainnet")?).await?;
+    println!(
+        "Validated mainnet genesis and restored height {}; block storage: {}",
+        chain.tip().height(),
+        data_dir.display()
+    );
+    axum::serve(listener, app(chain, "mainnet", Some(storage))?).await?;
     Ok(())
 }
 
@@ -323,6 +358,7 @@ mod tests {
         app(
             Chain::new(ChainConfig::regtest().unwrap()).unwrap(),
             "regtest",
+            None,
         )
         .unwrap()
     }
@@ -378,7 +414,7 @@ mod tests {
             status["validation"]["block_transactions"],
             "UTXO validation enabled"
         );
-        assert_eq!(status["validation"]["persistent_storage"], "in-memory only");
+        assert_eq!(status["validation"]["persistent_storage"], "disabled");
     }
 
     #[tokio::test]

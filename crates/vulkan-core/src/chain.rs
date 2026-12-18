@@ -71,6 +71,7 @@ pub enum AcceptStatus {
     Orphan,
     Duplicate,
     Invalid,
+    StorageError,
 }
 
 impl AcceptStatus {
@@ -80,6 +81,7 @@ impl AcceptStatus {
             Self::Orphan => "ORPHAN",
             Self::Duplicate => "DUPLICATE",
             Self::Invalid => "INVALID",
+            Self::StorageError => "STORAGE_ERROR",
         }
     }
 }
@@ -183,6 +185,18 @@ impl Chain {
     }
 
     pub fn accept_block(&mut self, block: Block, now: u64) -> AcceptResult {
+        self.accept_block_with_persistence(block, now, |_| Ok(()))
+    }
+
+    pub fn accept_block_with_persistence<F>(
+        &mut self,
+        block: Block,
+        now: u64,
+        persist: F,
+    ) -> AcceptResult
+    where
+        F: FnOnce(&Block) -> Result<(), String>,
+    {
         let hash = block.block_hash();
         if block.serialize().len() > MAX_BLOCK_SIZE {
             return self.result(
@@ -385,6 +399,14 @@ impl Chain {
                 )
             }
         };
+
+        if let Err(error) = persist(&block) {
+            return self.result(
+                AcceptStatus::StorageError,
+                &format!("block persistence failed: {error}"),
+                Some(hash),
+            );
+        }
 
         self.cumulative_work += block.header.work();
         self.emitted = emitted;
@@ -677,6 +699,23 @@ mod tests {
             assert_eq!(result.reason, step["reason"].as_str().unwrap(), "{name}");
             assert_eq!(chain.snapshot().unwrap(), before, "{name}");
         }
+    }
+
+    #[test]
+    fn persistence_failure_does_not_commit_the_block() {
+        let mut chain = new_regtest_chain();
+        let vector: serde_json::Value =
+            serde_json::from_str(include_str!("../../../vectors/regtest_block.json")).unwrap();
+        let block = Block::from_bytes(&hex::decode(vector["block_hex"].as_str().unwrap()).unwrap())
+            .unwrap();
+        let before = chain.snapshot().unwrap();
+
+        let result = chain
+            .accept_block_with_persistence(block, 1_793_318_520, |_| Err("disk full".to_owned()));
+
+        assert_eq!(result.status, AcceptStatus::StorageError);
+        assert_eq!(result.reason, "block persistence failed: disk full");
+        assert_eq!(chain.snapshot().unwrap(), before);
     }
 
     #[test]
