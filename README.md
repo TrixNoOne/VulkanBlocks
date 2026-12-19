@@ -42,11 +42,13 @@ dashboard with live state from the Rust active-chain validator. It can accept
 blocks through a separate ingestion API; accepted blocks are durably recorded
 and replayed on startup.
 
-**This is an early integration, not a production or syncing node.** Block
-acceptance is linear-only; the append-only block journal rebuilds the active
-chain state at startup but does not support side-branch fork choice or
-reorganizations. Peer networking, mining, fee-burn accounting, and both Layer
-2 systems are not implemented in Rust. Unsupported script types fail closed;
+**This is an early integration, not a production or syncing node.** The node
+validates blocks extending any known branch and activates the chain with the
+most cumulative proof-of-work, including reorganizations. The append-only block
+journal rebuilds all retained branch state at startup. Branch state currently
+copies each branch's UTXO set, so memory use is not suitable for a production
+chain. Peer networking, mining, fee-burn accounting, and both Layer 2 systems
+are not implemented in Rust. Unsupported script types fail closed;
 the current script engine supports P2PKH, OP_TRUE, and oracle-compatible
 HTLC/CLTV, but not complete Layer 2 channels.
 
@@ -85,8 +87,8 @@ does not add controls to the dashboard. Accepted blocks are appended and
 synced to `./vulkan-data/blocks.dat` by default, then revalidated to rebuild
 the chain on restart. Set `VULKAN_DATA_DIR` to change the data directory and
 `VULKAN_BIND` to change the listen address. Consider network access controls
-before exposing the ingestion endpoint publicly. The journal is linear-only
-and is not a substitute for reorg-capable production storage.
+before exposing the ingestion endpoint publicly. The journal is a prototype
+and does not include pruning, compact state storage, or peer synchronization.
 
 ## Create and use a local wallet
 

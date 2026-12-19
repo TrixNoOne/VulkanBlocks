@@ -58,11 +58,14 @@ acceptance result and the resulting active tip:
 }
 ```
 
-Possible result statuses are `ACCEPTED`, `ORPHAN`, `DUPLICATE`, and `INVALID`.
-This is a block-ingestion API, not a dashboard editing control. It currently
-validates only linear extensions of the active chain; unknown-parent blocks
-are not retained. The API is unauthenticated, so consider network-level
-access controls before exposing it to untrusted clients.
+Possible result statuses are `ACCEPTED`, `ORPHAN`, `DUPLICATE`, `INVALID`, and
+`STORAGE_ERROR`. Valid blocks extending any known branch are retained;
+`ACCEPTED` does not necessarily mean the active tip changed. The active branch
+is selected by cumulative work, and the returned tip fields always describe
+the current active tip after processing. Unknown-parent blocks are not
+retained. This is a block-ingestion API, not a dashboard editing control. The
+API is unauthenticated, so consider network-level access controls before
+exposing it to untrusted clients.
 
 ### `GET /healthz`
 

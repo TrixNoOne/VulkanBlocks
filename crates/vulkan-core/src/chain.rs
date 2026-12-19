@@ -1,6 +1,6 @@
 use num_bigint::BigUint;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     block::{median_time_past, validate_timestamp, Block, BlockError},
@@ -120,13 +120,23 @@ pub struct ChainSnapshot {
     pub utxo_set_hash: [u8; 32],
 }
 
+#[derive(Clone)]
+struct ChainState {
+    utxos: BTreeMap<Outpoint, Utxo>,
+    emitted: u64,
+}
+
+struct BlockNode {
+    block: Block,
+    cumulative_work: BigUint,
+    state: ChainState,
+}
+
 pub struct Chain {
     config: ChainConfig,
-    active_blocks: Vec<Block>,
-    known_blocks: HashSet<[u8; 64]>,
-    utxos: BTreeMap<Outpoint, Utxo>,
-    cumulative_work: BigUint,
-    emitted: u64,
+    blocks: HashMap<[u8; 64], BlockNode>,
+    genesis_hash: [u8; 64],
+    active_tip: [u8; 64],
 }
 
 impl Chain {
@@ -174,13 +184,20 @@ impl Chain {
             utxos.insert((utxo.txid, utxo.vout), utxo);
         }
         let genesis_hash = genesis.block_hash();
+        let mut blocks = HashMap::new();
+        blocks.insert(
+            genesis_hash,
+            BlockNode {
+                cumulative_work: genesis.header.work(),
+                block: genesis,
+                state: ChainState { utxos, emitted: 0 },
+            },
+        );
         Ok(Self {
-            cumulative_work: genesis.header.work(),
             config,
-            active_blocks: vec![genesis],
-            known_blocks: HashSet::from([genesis_hash]),
-            utxos,
-            emitted: 0,
+            blocks,
+            genesis_hash,
+            active_tip: genesis_hash,
         })
     }
 
@@ -211,28 +228,22 @@ impl Chain {
         if let Err(error) = block.header.check_pow() {
             return self.result(AcceptStatus::Invalid, &error.to_string(), Some(hash));
         }
-        if self.known_blocks.contains(&hash) {
+        if self.blocks.contains_key(&hash) {
             return self.result(AcceptStatus::Duplicate, "block already known", Some(hash));
         }
         if block.height() == 0 {
             return self.result(AcceptStatus::Invalid, "genesis already exists", Some(hash));
         }
 
-        let tip = self.tip();
-        if block.header.prev_hash() != &tip.block_hash() {
-            let status = if self.known_blocks.contains(block.header.prev_hash()) {
-                AcceptStatus::Invalid
-            } else {
-                AcceptStatus::Orphan
-            };
-            let reason = if status == AcceptStatus::Orphan {
-                "unknown parent"
-            } else {
-                "side branches are not implemented"
-            };
-            return self.result(status, reason, Some(hash));
-        }
-        if block.height() != tip.height() + 1 {
+        let parent_hash = *block.header.prev_hash();
+        let Some(parent) = self.blocks.get(&parent_hash) else {
+            return self.result(AcceptStatus::Orphan, "unknown parent", Some(hash));
+        };
+        let parent_height = parent.block.height();
+        let Some(expected_height) = parent_height.checked_add(1) else {
+            return self.result(AcceptStatus::Invalid, "block height overflow", Some(hash));
+        };
+        if block.height() != expected_height {
             return self.result(
                 AcceptStatus::Invalid,
                 "height does not follow parent",
@@ -242,7 +253,7 @@ impl Chain {
 
         let expected_target = match asert_target(
             block.height(),
-            tip.header.timestamp(),
+            parent.block.header.timestamp(),
             &self.config.anchor,
             &self.config.pow_limit,
         ) {
@@ -262,13 +273,20 @@ impl Chain {
             return self.result(AcceptStatus::Invalid, "target above pow_limit", Some(hash));
         }
 
-        let timestamps: Vec<u64> = self
-            .active_blocks
-            .iter()
-            .rev()
-            .take(MTP_WINDOW)
-            .map(|ancestor| ancestor.header.timestamp())
-            .collect();
+        let mut timestamps = Vec::with_capacity(MTP_WINDOW);
+        let mut ancestor_hash = Some(parent_hash);
+        while timestamps.len() < MTP_WINDOW {
+            let Some(current_hash) = ancestor_hash else {
+                break;
+            };
+            let ancestor = &self.blocks[&current_hash].block;
+            timestamps.push(ancestor.header.timestamp());
+            ancestor_hash = if ancestor.height() == 0 {
+                None
+            } else {
+                Some(*ancestor.header.prev_hash())
+            };
+        }
         let median = match median_time_past(&timestamps, MTP_WINDOW) {
             Ok(median) => median,
             Err(error) => {
@@ -295,7 +313,7 @@ impl Chain {
             }
         }
 
-        let mut next_utxos = self.utxos.clone();
+        let mut next_utxos = parent.state.utxos.clone();
         let coinbase = &block.transactions[0];
         let coinbase_value = match total_output_value(coinbase) {
             Ok(value) => value,
@@ -335,10 +353,11 @@ impl Chain {
             ) {
                 return self.result(AcceptStatus::Invalid, &reason, Some(hash));
             }
-            let total_in = match transaction_input_value(transaction, &self.utxos, &next_utxos) {
-                Ok(value) => value,
-                Err(reason) => return self.result(AcceptStatus::Invalid, &reason, Some(hash)),
-            };
+            let total_in =
+                match transaction_input_value(transaction, &parent.state.utxos, &next_utxos) {
+                    Ok(value) => value,
+                    Err(reason) => return self.result(AcceptStatus::Invalid, &reason, Some(hash)),
+                };
             let total_out = match total_output_value(transaction) {
                 Ok(value) => value,
                 Err(reason) => return self.result(AcceptStatus::Invalid, &reason, Some(hash)),
@@ -389,7 +408,7 @@ impl Chain {
                 Some(hash),
             );
         }
-        let emitted = match self.emitted.checked_add(subsidy) {
+        let emitted = match parent.state.emitted.checked_add(subsidy) {
             Some(emitted) if emitted <= MAX_MONEY => emitted,
             _ => {
                 return self.result(
@@ -408,26 +427,35 @@ impl Chain {
             );
         }
 
-        self.cumulative_work += block.header.work();
-        self.emitted = emitted;
-        self.utxos = next_utxos;
-        self.known_blocks.insert(hash);
-        self.active_blocks.push(block);
+        let cumulative_work = &parent.cumulative_work + block.header.work();
+        self.blocks.insert(
+            hash,
+            BlockNode {
+                block,
+                cumulative_work: cumulative_work.clone(),
+                state: ChainState {
+                    utxos: next_utxos,
+                    emitted,
+                },
+            },
+        );
+        if cumulative_work > self.blocks[&self.active_tip].cumulative_work {
+            self.active_tip = hash;
+        }
         self.result(AcceptStatus::Accepted, "", Some(hash))
     }
 
     pub fn tip(&self) -> &Block {
-        self.active_blocks
-            .last()
-            .expect("genesis is always present")
+        &self.blocks[&self.active_tip].block
     }
 
     pub fn genesis(&self) -> &Block {
-        &self.active_blocks[0]
+        &self.blocks[&self.genesis_hash].block
     }
 
     pub fn snapshot(&self) -> Result<ChainSnapshot, String> {
         let tip = self.tip();
+        let tip_node = &self.blocks[&self.active_tip];
         let next_target = match tip.height().checked_add(1) {
             Some(height) => Some(
                 asert_target(
@@ -442,15 +470,15 @@ impl Chain {
         };
         Ok(ChainSnapshot {
             height: tip.height(),
-            known_blocks: self.known_blocks.len() as u64,
+            known_blocks: self.blocks.len() as u64,
             tip_hash: tip.block_hash(),
             timestamp: tip.header.timestamp(),
             target: tip.header.target().clone(),
             next_target,
             proof_of_work: tip.header.pow_value(),
-            cumulative_work: self.cumulative_work.clone(),
-            emitted: self.emitted,
-            utxo_count: self.utxos.len(),
+            cumulative_work: tip_node.cumulative_work.clone(),
+            emitted: tip_node.state.emitted,
+            utxo_count: tip_node.state.utxos.len(),
             utxo_set_hash: self.utxo_set_hash(),
         })
     }
@@ -458,7 +486,7 @@ impl Chain {
     pub fn utxo_set_hash(&self) -> [u8; 32] {
         let mut digest = Sha256::new();
         digest.update(b"VulcanUTXO\x00");
-        for utxo in self.utxos.values() {
+        for utxo in self.blocks[&self.active_tip].state.utxos.values() {
             digest.update(utxo.txid);
             digest.update(utxo.vout.to_le_bytes());
             digest.update(utxo.value.to_le_bytes());
@@ -467,12 +495,14 @@ impl Chain {
             digest.update(utxo.height.to_le_bytes());
             digest.update([u8::from(utxo.is_coinbase)]);
         }
-        digest.update((self.utxos.len() as u64).to_le_bytes());
+        digest.update((self.blocks[&self.active_tip].state.utxos.len() as u64).to_le_bytes());
         digest.finalize().into()
     }
 
     pub fn balance_of(&self, script: &[u8]) -> u64 {
-        self.utxos
+        self.blocks[&self.active_tip]
+            .state
+            .utxos
             .values()
             .filter(|utxo| utxo.script == script)
             .map(|utxo| utxo.value)
@@ -614,9 +644,26 @@ fn array32(bytes: &[u8]) -> [u8; 32] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block::BlockHeader;
 
     fn new_regtest_chain() -> Chain {
         Chain::new(ChainConfig::regtest().unwrap()).unwrap()
+    }
+
+    fn block_with_parent(block: &Block, parent_hash: [u8; 64], timestamp: u64) -> Block {
+        Block {
+            header: BlockHeader::new(
+                block.header.version(),
+                block.height(),
+                parent_hash,
+                *block.header.merkle_root(),
+                timestamp,
+                block.header.target().clone(),
+                block.header.nonce(),
+            )
+            .unwrap(),
+            transactions: block.transactions.clone(),
+        }
     }
 
     fn accept_scenario(name: &str) -> (Chain, serde_json::Value) {
@@ -746,6 +793,51 @@ mod tests {
         };
         let result = chain.accept_block(orphan, 1_793_318_520);
         assert_eq!(result.status, AcceptStatus::Orphan);
+    }
+
+    #[test]
+    fn higher_cumulative_work_side_branch_becomes_active() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../vectors/scenarios/linear_chain.json"))
+                .unwrap();
+        let first = Block::from_bytes(
+            &hex::decode(fixture["steps"][0]["block_hex"].as_str().unwrap()).unwrap(),
+        )
+        .unwrap();
+        let second = Block::from_bytes(
+            &hex::decode(fixture["steps"][1]["block_hex"].as_str().unwrap()).unwrap(),
+        )
+        .unwrap();
+        let mut chain = new_regtest_chain();
+
+        assert_eq!(
+            chain.accept_block(first.clone(), 1_793_320_000).status,
+            AcceptStatus::Accepted
+        );
+        let original_tip = chain.tip().block_hash();
+        let side_first = block_with_parent(
+            &first,
+            *first.header.prev_hash(),
+            first.header.timestamp() + 1,
+        );
+        assert_eq!(
+            chain.accept_block(side_first.clone(), 1_793_320_000).status,
+            AcceptStatus::Accepted
+        );
+        assert_eq!(chain.tip().block_hash(), original_tip);
+        assert_eq!(chain.snapshot().unwrap().known_blocks, 3);
+
+        let side_second =
+            block_with_parent(&second, side_first.block_hash(), second.header.timestamp());
+        let result = chain.accept_block(side_second.clone(), 1_793_320_000);
+        assert_eq!(result.status, AcceptStatus::Accepted);
+        assert_eq!(result.tip_hash, side_second.block_hash());
+        assert_eq!(result.tip_height, 2);
+        assert_eq!(chain.snapshot().unwrap().known_blocks, 4);
+        assert_eq!(
+            chain.snapshot().unwrap().cumulative_work,
+            BigUint::from(3u8)
+        );
     }
 
     #[test]

@@ -25,9 +25,9 @@
     <div class="notice">
       <strong>Early chain integration; not a production node.</strong>
       This public dashboard is read-only. The separate block-ingestion API
-      validates blocks against the active chain and stores accepted blocks in
-      an append-only log. Peer sync, side branches, and reorganization are not
-      implemented.
+      validates blocks against known branches, selects by cumulative work, and
+      stores accepted blocks in an append-only log. Peer sync is not
+      implemented; retained branch states currently use substantial memory.
     </div>
     <h2>Node and chain</h2>
     <main id="chain" class="grid" aria-live="polite"></main>

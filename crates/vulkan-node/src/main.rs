@@ -228,7 +228,7 @@ fn node_status(state: &AppState, snapshot: ChainSnapshot) -> NodeStatus {
         genesis: state.genesis.clone(),
         validation: ValidationInfo {
             genesis_header: "verified",
-            subsequent_headers: "active linear extension",
+            subsequent_headers: "validated against known parent branches",
             block_transactions: "UTXO validation enabled",
             scripts_and_utxo: "P2PKH, OP_TRUE, and HTLC/CLTV supported; other scripts fail closed",
             persistent_storage: if state.storage.is_some() {
@@ -236,7 +236,7 @@ fn node_status(state: &AppState, snapshot: ChainSnapshot) -> NodeStatus {
             } else {
                 "disabled"
             },
-            fork_choice_and_reorgs: "not-implemented",
+            fork_choice_and_reorgs: "cumulative-work selection and reorganization",
             peer_network: "not-implemented",
             mining: "not-implemented",
             layer_two: "not-implemented",
