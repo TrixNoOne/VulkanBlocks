@@ -29,6 +29,7 @@ crates/vulkan-core/   Shared consensus primitives and PyO3 extension
 crates/vulkan-earth/  Validated zero-confirmation transaction-pool foundation
 crates/vulkan-magma/  Signed payment-channel state foundation
 crates/vulkan-node/   Rust headless-capable node and read-only dashboard
+crates/vulkan-p2p/    Bounded shared JSON frame codec for peer protocols
 crates/vulkan-wallet/ Rust encrypted local wallet and P2PKH signer
 ```
 
@@ -119,8 +120,9 @@ existing fixtures. `vulkan-node` serves a read-only status dashboard and a
 separate block-ingestion API. Accepted blocks are stored in an append-only
 journal and replayed at startup; peer networking and mining are not yet
 ported. Earth and Magma have separate Rust crates with initial validation,
-state, and typed message models; neither crate currently runs a peer network
-or settles channel states to Bedrock. Unsupported script types fail closed.
+state, and typed message models; `vulkan-p2p` provides bounded frame encoding.
+No live peer listeners or channel settlement are implemented yet. Unsupported
+script types fail closed.
 `reference/` remains the executable oracle until consensus discrepancies with
 the v5.0 target are resolved. The wallet supports local key generation,
 encrypted storage, address derivation, and P2PKH input signing; UTXO discovery,

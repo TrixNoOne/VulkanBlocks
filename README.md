@@ -123,6 +123,26 @@ curl -fsS http://127.0.0.1:8080/api/v1/status
 curl -fsS http://127.0.0.1:8080/api/v1/earth/status
 ```
 
+Submit the checked-in regtest block to exercise L1 validation and persistence:
+
+```sh
+python3 - <<'PY'
+import json
+import urllib.request
+
+with open("vectors/regtest_block.json", encoding="utf-8") as vector_file:
+    block_hex = json.load(vector_file)["block_hex"]
+request = urllib.request.Request(
+    "http://127.0.0.1:8080/api/v1/blocks",
+    data=json.dumps({"block_hex": block_hex}).encode(),
+    headers={"Content-Type": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(request) as response:
+    print(response.read().decode())
+PY
+```
+
 The node currently has no peer synchronization, so this tests its local APIs,
 not a multi-node network. Stop it with Ctrl-C.
 
@@ -145,6 +165,7 @@ sudo install -m 0644 deploy/vulkan-node.service /etc/systemd/system/vulkan-node.
 sudo systemctl daemon-reload
 sudo systemctl enable --now vulkan-node
 sudo systemctl status vulkan-node
+journalctl -u vulkan-node -f
 ```
 
 The service binds to `127.0.0.1:8080` and stores blocks in
@@ -160,6 +181,11 @@ reverse proxy in front of the service and allow only `GET /`, `GET /healthz`,
 `GET /api/v1/status`, and `GET /api/v1/earth/status`; deny
 `/api/v1/blocks` and `/api/v1/earth/transactions`. See
 [deploy/vulkan-node.service](deploy/vulkan-node.service).
+
+The current L2 crates define Earth and Magma protocol messages over the
+bounded shared frame codec in `vulkan-p2p`; the node does not open L2 peer
+ports yet. The server test above exercises the local Earth HTTP pool, not
+Earth/Magma peer-to-peer connectivity.
 
 ## Create and use a local wallet
 
