@@ -10,3 +10,4 @@ k256 = { version = "0.13", features = ["ecdsa"] }
 serde = { version = "1.0", features = ["derive"] }
 sha2 = "0.10"
 vulkan-core = { path = "../vulkan-core" }
+vulkan-p2p = { path = "../vulkan-p2p" }

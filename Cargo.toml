@@ -4,6 +4,7 @@ members = [
     "crates/vulkan-earth",
     "crates/vulkan-magma",
     "crates/vulkan-node",
+    "crates/vulkan-p2p",
     "crates/vulkan-wallet",
 ]
 default-members = [
@@ -11,6 +12,7 @@ default-members = [
     "crates/vulkan-earth",
     "crates/vulkan-magma",
     "crates/vulkan-node",
+    "crates/vulkan-p2p",
     "crates/vulkan-wallet",
 ]
 resolver = "2"

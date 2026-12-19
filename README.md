@@ -90,15 +90,76 @@ status endpoints are read-only:
 
 - `GET /` — browser dashboard
 - `GET /api/v1/status` — live node and chain status as JSON
+- `GET /api/v1/earth/status` — Earth pending-transaction pool status
 - `GET /healthz` — process health
 
 `POST /api/v1/blocks` is a separate unauthenticated block-ingestion API; it
-does not add controls to the dashboard. Accepted blocks are appended and
-synced to `./vulkan-data/blocks.dat` by default, then revalidated to rebuild
-the chain on restart. Set `VULKAN_DATA_DIR` to change the data directory and
-`VULKAN_BIND` to change the listen address. Consider network access controls
-before exposing the ingestion endpoint publicly. The journal is a prototype
+does not add controls to the dashboard. `POST /api/v1/earth/transactions`
+validates a serialized transaction against the active Bedrock UTXO view and
+the bounded Earth pool. Both POST endpoints are unauthenticated. Accepted
+blocks are appended and synced to `./vulkan-data/blocks.dat` by default, then
+revalidated to rebuild the chain on restart. Set `VULKAN_DATA_DIR` to change
+the data directory and `VULKAN_BIND` to change the listen address. Do not
+expose the POST endpoints to the public internet. The journal is a prototype
 and does not include pruning, compact state storage, or peer synchronization.
+
+### Test locally
+
+Run a separate regtest instance with disposable data:
+
+```sh
+PYO3_PYTHON=/usr/bin/python3.12 \
+VULKAN_NETWORK=regtest \
+VULKAN_BIND=127.0.0.1:8080 \
+VULKAN_DATA_DIR=/tmp/vulkan-regtest-data \
+cargo run -p vulkan-node
+```
+
+In another terminal, confirm the node and Earth endpoint respond:
+
+```sh
+curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://127.0.0.1:8080/api/v1/status
+curl -fsS http://127.0.0.1:8080/api/v1/earth/status
+```
+
+The node currently has no peer synchronization, so this tests its local APIs,
+not a multi-node network. Stop it with Ctrl-C.
+
+### Install on a Linux server with systemd
+
+Build on the server (or on a compatible Linux host), then install the service
+unit. Use Python 3.12 development files for PyO3 when that is the system
+Python:
+
+```sh
+sudo apt update
+sudo apt install -y build-essential pkg-config python3.12-dev git curl
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+git clone https://github.com/TrixNoOne/VulkanBlocks.git /opt/vulkan
+cd /opt/vulkan
+PYO3_PYTHON=/usr/bin/python3.12 cargo build --release -p vulkan-node
+sudo useradd --system --home /opt/vulkan --shell /usr/sbin/nologin vulkan
+sudo install -m 0644 deploy/vulkan-node.service /etc/systemd/system/vulkan-node.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now vulkan-node
+sudo systemctl status vulkan-node
+```
+
+The service binds to `127.0.0.1:8080` and stores blocks in
+`/var/lib/vulkan-node`. To inspect it from your workstation without exposing
+the unauthenticated POST APIs, create an SSH tunnel:
+
+```sh
+ssh -L 8080:127.0.0.1:8080 your-user@your-server
+```
+
+Then open <http://127.0.0.1:8080/> locally. For a public dashboard, put a
+reverse proxy in front of the service and allow only `GET /`, `GET /healthz`,
+`GET /api/v1/status`, and `GET /api/v1/earth/status`; deny
+`/api/v1/blocks` and `/api/v1/earth/transactions`. See
+[deploy/vulkan-node.service](deploy/vulkan-node.service).
 
 ## Create and use a local wallet
 

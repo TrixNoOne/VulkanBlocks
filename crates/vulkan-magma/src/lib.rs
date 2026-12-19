@@ -32,6 +32,16 @@ pub enum MagmaMessage {
     },
 }
 
+impl MagmaMessage {
+    pub fn to_frame(&self) -> Result<Vec<u8>, String> {
+        vulkan_p2p::encode_frame(self)
+    }
+
+    pub fn from_frame(frame: &[u8]) -> Result<Self, String> {
+        vulkan_p2p::decode_frame(frame)
+    }
+}
+
 pub struct Channel {
     id: [u8; 32],
     funding_outpoint: ([u8; 32], u32),
@@ -252,5 +262,17 @@ mod tests {
             .apply_update(next, &sign(&key_a, &digest), &sign(&key_b, &digest))
             .is_err());
         assert_eq!(channel.state(), &before);
+    }
+
+    #[test]
+    fn magma_peer_messages_use_bounded_shared_frames() {
+        let message = MagmaMessage::Hello {
+            protocol_version: PROTOCOL_VERSION,
+            network: "regtest".to_owned(),
+        };
+        assert_eq!(
+            MagmaMessage::from_frame(&message.to_frame().unwrap()).unwrap(),
+            message
+        );
     }
 }

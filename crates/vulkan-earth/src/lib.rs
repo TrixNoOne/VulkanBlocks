@@ -77,6 +77,10 @@ impl EarthPool {
         self.transactions.len()
     }
 
+    pub fn serialized_bytes(&self) -> usize {
+        self.serialized_bytes
+    }
+
     pub fn is_empty(&self) -> bool {
         self.transactions.is_empty()
     }
@@ -98,6 +102,14 @@ pub enum EarthMessage {
 }
 
 impl EarthMessage {
+    pub fn to_frame(&self) -> Result<Vec<u8>, String> {
+        vulkan_p2p::encode_frame(self)
+    }
+
+    pub fn from_frame(frame: &[u8]) -> Result<Self, String> {
+        vulkan_p2p::decode_frame(frame)
+    }
+
     pub fn decode_transaction(&self) -> Result<Option<PyTx>, String> {
         match self {
             Self::Transaction { transaction_hex } => {
@@ -149,6 +161,10 @@ mod tests {
             network: "regtest".to_owned(),
         };
         assert_eq!(hello.decode_transaction().unwrap(), None);
+        assert_eq!(
+            EarthMessage::from_frame(&hello.to_frame().unwrap()).unwrap(),
+            hello
+        );
         let malformed = EarthMessage::Transaction {
             transaction_hex: "not-hex".to_owned(),
         };

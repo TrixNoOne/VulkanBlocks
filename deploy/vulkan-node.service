@@ -1,0 +1,25 @@
+[Unit]
+Description=Vulkan Bedrock Node
+After=network.target
+
+[Service]
+Type=simple
+User=vulkan
+Group=vulkan
+WorkingDirectory=/opt/vulkan
+Environment=VULKAN_NETWORK=mainnet
+Environment=VULKAN_BIND=127.0.0.1:8080
+Environment=VULKAN_DATA_DIR=/var/lib/vulkan-node
+ExecStart=/opt/vulkan/target/release/vulkan-node
+Restart=on-failure
+RestartSec=5
+StateDirectory=vulkan-node
+StateDirectoryMode=0750
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

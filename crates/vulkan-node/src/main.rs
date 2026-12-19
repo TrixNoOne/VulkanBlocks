@@ -1,7 +1,7 @@
 mod block_store;
 
 use axum::{
-    extract::State,
+    extract::{DefaultBodyLimit, State},
     http::{Response, StatusCode},
     response::{Html, IntoResponse},
     routing::get,
@@ -26,9 +26,11 @@ use vulkan_core::{
         V5_SUBSIDY_RETENTION_DENOMINATOR, V5_SUBSIDY_RETENTION_NUMERATOR,
     },
 };
+use vulkan_earth::{EarthMessage, EarthPool};
 
 struct AppState {
     chain: Mutex<Chain>,
+    earth_pool: Mutex<EarthPool>,
     storage: Option<Mutex<BlockStore>>,
     genesis: GenesisInfo,
     consensus_profile: ConsensusProfile,
@@ -146,6 +148,26 @@ struct SubmitBlockResponse {
     active_height: u32,
 }
 
+#[derive(Deserialize)]
+struct SubmitEarthTransactionRequest {
+    transaction_hex: String,
+}
+
+#[derive(Serialize)]
+struct SubmitEarthTransactionResponse {
+    status: &'static str,
+    txid: String,
+    pending_transactions: usize,
+}
+
+#[derive(Serialize)]
+struct EarthStatusResponse {
+    network: &'static str,
+    protocol_version: u16,
+    pending_transactions: usize,
+    serialized_bytes: usize,
+}
+
 #[derive(Serialize)]
 struct ErrorResponse {
     error: String,
@@ -170,6 +192,7 @@ fn app(
     let started_at_unix = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let state = Arc::new(AppState {
         chain: Mutex::new(chain),
+        earth_pool: Mutex::new(EarthPool::default()),
         storage: storage.map(Mutex::new),
         genesis,
         consensus_profile,
@@ -181,7 +204,15 @@ fn app(
         .route("/", get(dashboard))
         .route("/healthz", get(health))
         .route("/api/v1/status", get(status))
+        .route("/api/v1/earth/status", get(earth_status))
+        .route(
+            "/api/v1/earth/transactions",
+            axum::routing::post(submit_earth_transaction),
+        )
         .route("/api/v1/blocks", axum::routing::post(submit_block))
+        .layer(DefaultBodyLimit::max(
+            MAX_BLOCK_SIZE.saturating_mul(2) + 4096,
+        ))
         .with_state(state))
 }
 
@@ -205,7 +236,11 @@ fn genesis_info(block: &Block) -> GenesisInfo {
     }
 }
 
-fn node_status(state: &AppState, snapshot: ChainSnapshot) -> NodeStatus {
+fn node_status(
+    state: &AppState,
+    snapshot: ChainSnapshot,
+    pending_transactions: usize,
+) -> NodeStatus {
     let chain_state = if snapshot.height == 0 {
         "ready"
     } else {
@@ -234,7 +269,7 @@ fn node_status(state: &AppState, snapshot: ChainSnapshot) -> NodeStatus {
             utxo_set_hash: hex::encode(snapshot.utxo_set_hash),
             synchronization: "peer-sync-not-implemented",
             peer_count: None,
-            mempool_transactions: None,
+            mempool_transactions: Some(pending_transactions as u64),
         },
         genesis: state.genesis.clone(),
         validation: ValidationInfo {
@@ -250,7 +285,7 @@ fn node_status(state: &AppState, snapshot: ChainSnapshot) -> NodeStatus {
             fork_choice_and_reorgs: "cumulative-work selection and reorganization",
             peer_network: "not-implemented",
             mining: "not-implemented",
-            layer_two: "not-implemented",
+            layer_two: "Earth local transaction pool enabled; Magma signed-state library only; P2P not implemented",
         },
         consensus: ConsensusInfo {
             compatibility: match state.consensus_profile {
@@ -315,7 +350,58 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<NodeStatus>, 
     let snapshot = chain
         .snapshot()
         .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error))?;
-    Ok(Json(node_status(&state, snapshot)))
+    let earth_pool = state.earth_pool.lock().await;
+    Ok(Json(node_status(&state, snapshot, earth_pool.len())))
+}
+
+async fn earth_status(State(state): State<Arc<AppState>>) -> Json<EarthStatusResponse> {
+    let earth_pool = state.earth_pool.lock().await;
+    Json(EarthStatusResponse {
+        network: state.network,
+        protocol_version: vulkan_earth::PROTOCOL_VERSION,
+        pending_transactions: earth_pool.len(),
+        serialized_bytes: earth_pool.serialized_bytes(),
+    })
+}
+
+async fn submit_earth_transaction(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<SubmitEarthTransactionRequest>,
+) -> Result<Json<SubmitEarthTransactionResponse>, ApiError> {
+    if request.transaction_hex.len() > MAX_BLOCK_SIZE.saturating_mul(2) {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "transaction_hex exceeds the maximum transaction size".to_owned(),
+        ));
+    }
+    let message = EarthMessage::Transaction {
+        transaction_hex: request.transaction_hex,
+    };
+    let transaction = message
+        .decode_transaction()
+        .map_err(|error| ApiError(StatusCode::BAD_REQUEST, error))?
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::BAD_REQUEST,
+                "expected an Earth transaction message".to_owned(),
+            )
+        })?;
+    let chain = state.chain.lock().await;
+    let mut earth_pool = state.earth_pool.lock().await;
+    let txid = vulkan_core::transaction_id(&transaction);
+    let already_known = earth_pool.get(&txid).is_some();
+    earth_pool
+        .admit(&chain, transaction)
+        .map_err(|error| ApiError(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+    Ok(Json(SubmitEarthTransactionResponse {
+        status: if already_known {
+            "DUPLICATE"
+        } else {
+            "ACCEPTED"
+        },
+        txid: hex::encode(txid),
+        pending_transactions: earth_pool.len(),
+    }))
 }
 
 async fn submit_block(
@@ -361,26 +447,44 @@ async fn submit_block(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    let network = std::env::var("VULKAN_NETWORK").unwrap_or_else(|_| "mainnet".to_owned());
+    let (network_name, config) = match network.as_str() {
+        "mainnet" => ("mainnet", ChainConfig::mainnet()),
+        "regtest" => ("regtest", ChainConfig::regtest()),
+        _ => {
+            return Err(format!(
+                "invalid VULKAN_NETWORK value {network:?}; expected mainnet or regtest"
+            )
+            .into())
+        }
+    };
     let bind = std::env::var("VULKAN_BIND").unwrap_or_else(|_| "0.0.0.0:8080".to_owned());
     let address: SocketAddr = bind
         .parse()
         .map_err(|error| format!("invalid VULKAN_BIND value {bind:?}: {error}"))?;
-    let config = ChainConfig::mainnet().map_err(std::io::Error::other)?;
+    let config = config.map_err(std::io::Error::other)?;
     let mut chain = Chain::new(config).map_err(std::io::Error::other)?;
     let data_dir = std::env::var_os("VULKAN_DATA_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("./vulkan-data"));
+        .unwrap_or_else(|| {
+            let path = PathBuf::from("./vulkan-data");
+            if network_name == "mainnet" {
+                path
+            } else {
+                path.join(network_name)
+            }
+        });
     let mut storage = BlockStore::open(&data_dir.join("blocks.dat"))?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     storage.replay(&mut chain, now)?;
     let listener = TcpListener::bind(address).await?;
     println!("Vulkan status dashboard listening at http://{address}");
     println!(
-        "Validated mainnet genesis and restored height {}; block storage: {}",
+        "Validated {network_name} genesis and restored height {}; block storage: {}",
         chain.tip().height(),
         data_dir.display()
     );
-    axum::serve(listener, app(chain, "mainnet", Some(storage))?).await?;
+    axum::serve(listener, app(chain, network_name, Some(storage))?).await?;
     Ok(())
 }
 
@@ -490,6 +594,39 @@ mod tests {
             V5_EMISSION_ERA_BLOCKS
         );
         assert_eq!(status["consensus"]["active_asert_division"], "Euclidean");
+    }
+
+    #[tokio::test]
+    async fn earth_endpoints_report_pool_and_reject_malformed_transactions() {
+        let app = regtest_app();
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/earth/status")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status["network"], "regtest");
+        assert_eq!(status["pending_transactions"], 0);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/earth/transactions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"transaction_hex":"not-hex"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

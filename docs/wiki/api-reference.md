@@ -1,14 +1,13 @@
 # Vulkan Rust Dashboard and Node API
 
-The public dashboard is read-only and reports detailed live state from the
-Rust active-chain validator. It does not expose controls for changing node
-configuration. The separate block-ingestion endpoint accepts serialized blocks
-for validation; accepted state exists only in memory and is lost on restart.
+The dashboard is read-only and reports detailed live state from the Rust
+Bedrock validator. The separate block-ingestion endpoint accepts serialized
+blocks for validation and persistence. Earth also provides a local transaction
+pool API; it is not connected to a peer network yet.
 
 The server binds to `0.0.0.0:8080` by default and has no authentication. Do not
-expose sensitive information through status responses. This implementation is
-not production-ready: it has no peer synchronization, persistence,
-side-branch storage, or reorganization support.
+expose either POST endpoint to the public internet. This implementation is
+not production-ready: it has no peer synchronization or mining.
 
 ## Endpoints
 
@@ -22,8 +21,8 @@ no state-editing or node-tuning controls.
 Returns node metadata, the current active-chain tip, consensus settings,
 validation capabilities, cumulative work, emitted units, and UTXO-set
 statistics. Large integer values are serialized as decimal or hexadecimal
-strings to avoid JSON number precision loss. Peer and mempool counts are
-`null` because those subsystems are not implemented.
+strings to avoid JSON number precision loss. Peer count is `null`;
+`mempool_transactions` reports the local Earth pool size.
 
 The `validation` object identifies implemented behavior and limitations,
 including the supported P2PKH, OP_TRUE, and oracle-compatible HTLC/CLTV
@@ -66,6 +65,26 @@ the current active tip after processing. Unknown-parent blocks are not
 retained. This is a block-ingestion API, not a dashboard editing control. The
 API is unauthenticated, so consider network-level access controls before
 exposing it to untrusted clients.
+
+### `GET /api/v1/earth/status`
+
+Returns the active network, Earth protocol version, pending transaction count,
+and serialized pool size. The pool is in memory and is cleared on restart.
+
+### `POST /api/v1/earth/transactions`
+
+Submits a transaction encoded as hex:
+
+```json
+{"transaction_hex":"<serialized transaction hex>"}
+```
+
+The node validates it against the active Bedrock UTXO view and rejects
+conflicting spends already in the Earth pool. Accepted transactions receive
+`{"status":"ACCEPTED","txid":"...","pending_transactions":1}`; repeats return
+`DUPLICATE`. Invalid transactions return `422`, and malformed hex/serialization
+returns `400`. This initial pool does not support dependencies on unconfirmed
+transactions, persistence, or peer relay.
 
 ### `GET /healthz`
 

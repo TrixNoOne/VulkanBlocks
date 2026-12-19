@@ -1021,6 +1021,7 @@ dependencies = [
  "hex",
  "serde",
  "vulkan-core",
+ "vulkan-p2p",
 ]
 
 [[package]]
@@ -1032,6 +1033,7 @@ dependencies = [
  "serde",
  "sha2",
  "vulkan-core",
+ "vulkan-p2p",
 ]
 
 [[package]]
@@ -1047,6 +1049,15 @@ dependencies = [
  "tokio",
  "tower",
  "vulkan-core",
+ "vulkan-earth",
+]
+
+[[package]]
+name = "vulkan-p2p"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

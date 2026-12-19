@@ -1,0 +1,9 @@
+[package]
+name = "vulkan-p2p"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = "1.0"
+serde_json = "1.0"
