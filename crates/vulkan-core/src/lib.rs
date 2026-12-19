@@ -1,7 +1,8 @@
-use pyo3::prelude::*;
-use pyo3::types::PyBytes;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+
+#[cfg(feature = "python")]
+use pyo3::{prelude::*, types::PyBytes};
 
 pub mod address;
 pub mod block;
@@ -15,6 +16,7 @@ pub use params::MAX_MONEY;
 const MAX_SCRIPT_SIZE: usize = 10_000;
 const MIN_COINBASE_SCRIPT_SIG: usize = 2;
 const MAX_COINBASE_SCRIPT_SIG: usize = 100;
+#[cfg(feature = "python")]
 const UINT32_MAX: u64 = u32::MAX as u64;
 
 // Double SHA-256 hash
@@ -170,7 +172,7 @@ pub fn decode_coinbase_height(script_sig: &[u8]) -> Result<u32, String> {
 
 // === TxIn ===
 
-#[pyclass(name = "TxIn", frozen, subclass)]
+#[cfg_attr(feature = "python", pyclass(name = "TxIn", frozen, subclass))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PyTxIn {
     pub prev_txid: Vec<u8>,
@@ -179,6 +181,23 @@ pub struct PyTxIn {
     pub sequence: u32,
 }
 
+impl PyTxIn {
+    fn is_null(&self) -> bool {
+        self.prev_txid == vec![0u8; 32] && self.prev_index == 0xFFFFFFFF
+    }
+
+    fn serialize(&self) -> Vec<u8> {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&self.prev_txid);
+        raw.extend_from_slice(&self.prev_index.to_le_bytes());
+        raw.extend(encode_varint(self.script_sig.len() as u64));
+        raw.extend_from_slice(&self.script_sig);
+        raw.extend_from_slice(&self.sequence.to_le_bytes());
+        raw
+    }
+}
+
+#[cfg(feature = "python")]
 #[pymethods]
 impl PyTxIn {
     #[new]
@@ -233,18 +252,14 @@ impl PyTxIn {
         self.sequence as u64
     }
 
-    fn is_null(&self) -> bool {
-        self.prev_txid == vec![0u8; 32] && self.prev_index == 0xFFFFFFFF
+    #[pyo3(name = "is_null")]
+    fn py_is_null(&self) -> bool {
+        self.is_null()
     }
 
-    fn serialize(&self) -> Vec<u8> {
-        let mut r = vec![];
-        r.extend_from_slice(&self.prev_txid);
-        r.extend_from_slice(&self.prev_index.to_le_bytes());
-        r.extend_from_slice(&encode_varint(self.script_sig.len() as u64));
-        r.extend_from_slice(&self.script_sig);
-        r.extend_from_slice(&self.sequence.to_le_bytes());
-        r
+    #[pyo3(name = "serialize")]
+    fn py_serialize(&self) -> Vec<u8> {
+        self.serialize()
     }
 
     #[staticmethod]
@@ -269,13 +284,24 @@ impl PyTxIn {
 
 // === TxOut ===
 
-#[pyclass(name = "TxOut", frozen, subclass)]
+#[cfg_attr(feature = "python", pyclass(name = "TxOut", frozen, subclass))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PyTxOut {
     pub value: u64,
     pub script_pubkey: Vec<u8>,
 }
 
+impl PyTxOut {
+    fn serialize(&self) -> Vec<u8> {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&self.value.to_le_bytes());
+        raw.extend(encode_varint(self.script_pubkey.len() as u64));
+        raw.extend_from_slice(&self.script_pubkey);
+        raw
+    }
+}
+
+#[cfg(feature = "python")]
 #[pymethods]
 impl PyTxOut {
     #[new]
@@ -306,12 +332,9 @@ impl PyTxOut {
         self.script_pubkey.clone()
     }
 
-    fn serialize(&self) -> Vec<u8> {
-        let mut r = vec![];
-        r.extend_from_slice(&self.value.to_le_bytes());
-        r.extend_from_slice(&encode_varint(self.script_pubkey.len() as u64));
-        r.extend_from_slice(&self.script_pubkey);
-        r
+    #[pyo3(name = "serialize")]
+    fn py_serialize(&self) -> Vec<u8> {
+        self.serialize()
     }
 
     #[staticmethod]
@@ -335,7 +358,7 @@ impl PyTxOut {
 
 // === Transaction ===
 
-#[pyclass(name = "Transaction", frozen, subclass)]
+#[cfg_attr(feature = "python", pyclass(name = "Transaction", frozen, subclass))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PyTx {
     pub version: u32,
@@ -344,6 +367,79 @@ pub struct PyTx {
     pub lock_time: u32,
 }
 
+impl PyTx {
+    fn is_coinbase(&self) -> bool {
+        self.inputs.len() == 1 && self.inputs[0].is_null()
+    }
+
+    fn serialize(&self) -> Vec<u8> {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&self.version.to_le_bytes());
+        raw.extend(encode_varint(self.inputs.len() as u64));
+        for input in &self.inputs {
+            raw.extend(input.serialize());
+        }
+        raw.extend(encode_varint(self.outputs.len() as u64));
+        for output in &self.outputs {
+            raw.extend(output.serialize());
+        }
+        raw.extend_from_slice(&self.lock_time.to_le_bytes());
+        raw
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.inputs.is_empty() {
+            return Err("transaction has no inputs".to_owned());
+        }
+        if self.outputs.is_empty() {
+            return Err("transaction has no outputs".to_owned());
+        }
+        if self.is_coinbase() {
+            decode_coinbase_height(&self.inputs[0].script_sig)?;
+        } else {
+            let mut outpoints = HashSet::new();
+            for input in &self.inputs {
+                if input.prev_txid == vec![0u8; 32] {
+                    return Err("null prevout only allowed in coinbase".to_owned());
+                }
+                if !outpoints.insert((input.prev_txid.as_slice(), input.prev_index)) {
+                    return Err("duplicate inputs".to_owned());
+                }
+            }
+        }
+        self.outputs.iter().try_fold(0u64, |total, output| {
+            total
+                .checked_add(output.value)
+                .filter(|value| *value <= MAX_MONEY)
+                .ok_or_else(|| "outputs exceed MAX_MONEY".to_owned())
+        })?;
+        Ok(())
+    }
+
+    pub fn fee(&self, input_values: Vec<u64>) -> Result<u64, String> {
+        if input_values.len() != self.inputs.len() {
+            return Err("input_values length mismatch".to_owned());
+        }
+        let total_in = input_values.into_iter().try_fold(0u64, |total, value| {
+            if value > MAX_MONEY {
+                return Err("input value out of range".to_owned());
+            }
+            total
+                .checked_add(value)
+                .ok_or_else(|| "input value out of range".to_owned())
+        })?;
+        let total_out = self.outputs.iter().try_fold(0u64, |total, output| {
+            total
+                .checked_add(output.value)
+                .ok_or_else(|| "outputs exceed MAX_MONEY".to_owned())
+        })?;
+        total_in
+            .checked_sub(total_out)
+            .ok_or_else(|| "inputs below outputs".to_owned())
+    }
+}
+
+#[cfg(feature = "python")]
 #[pymethods]
 impl PyTx {
     #[new]
@@ -398,29 +494,19 @@ impl PyTx {
         self.lock_time as u64
     }
 
-    fn is_coinbase(&self) -> bool {
-        self.inputs.len() == 1 && self.inputs[0].is_null()
+    #[pyo3(name = "is_coinbase")]
+    fn py_is_coinbase(&self) -> bool {
+        self.is_coinbase()
     }
 
-    fn txid(&self) -> String {
-        let data = self.serialize();
-        let hash = double_sha256(&data);
-        hash.iter().map(|b| format!("{:02x}", b)).collect()
+    #[pyo3(name = "txid")]
+    fn py_txid(&self) -> String {
+        hex::encode(transaction_id(self))
     }
 
-    fn serialize(&self) -> Vec<u8> {
-        let mut parts = vec![];
-        parts.extend_from_slice(&self.version.to_le_bytes());
-        parts.extend_from_slice(&encode_varint(self.inputs.len() as u64));
-        for txin in &self.inputs {
-            parts.extend_from_slice(&txin.serialize());
-        }
-        parts.extend_from_slice(&encode_varint(self.outputs.len() as u64));
-        for txout in &self.outputs {
-            parts.extend_from_slice(&txout.serialize());
-        }
-        parts.extend_from_slice(&self.lock_time.to_le_bytes());
-        parts
+    #[pyo3(name = "serialize")]
+    fn py_serialize(&self) -> Vec<u8> {
+        self.serialize()
     }
 
     #[staticmethod]
@@ -428,70 +514,16 @@ impl PyTx {
         parse_transaction(data.as_bytes()).map_err(pyo3::exceptions::PyValueError::new_err)
     }
 
-    fn validate(&self) -> PyResult<()> {
-        if self.inputs.is_empty() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "transaction has no inputs",
-            ));
-        }
-        if self.outputs.is_empty() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "transaction has no outputs",
-            ));
-        }
-        if self.is_coinbase() {
-            decode_coinbase_height(&self.inputs[0].script_sig)
-                .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        } else {
-            let mut outpoints = HashSet::new();
-            for txin in &self.inputs {
-                if txin.prev_txid == vec![0u8; 32] {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "null prevout only allowed in coinbase",
-                    ));
-                }
-                if !outpoints.insert((txin.prev_txid.as_slice(), txin.prev_index)) {
-                    return Err(pyo3::exceptions::PyValueError::new_err("duplicate inputs"));
-                }
-            }
-        }
-        let mut total = 0u64;
-        for txout in &self.outputs {
-            total = total
-                .checked_add(txout.value)
-                .filter(|value| *value <= MAX_MONEY)
-                .ok_or_else(|| {
-                    pyo3::exceptions::PyValueError::new_err("outputs exceed MAX_MONEY")
-                })?;
-        }
-        Ok(())
+    #[pyo3(name = "validate")]
+    fn py_validate(&self) -> PyResult<()> {
+        self.validate()
+            .map_err(pyo3::exceptions::PyValueError::new_err)
     }
 
-    fn fee(&self, input_values: Vec<u64>) -> PyResult<u64> {
-        if input_values.len() != self.inputs.len() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "input_values length mismatch",
-            ));
-        }
-        let mut total_in = 0u64;
-        for value in input_values {
-            if value > MAX_MONEY {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "input value out of range",
-                ));
-            }
-            total_in = total_in.checked_add(value).ok_or_else(|| {
-                pyo3::exceptions::PyValueError::new_err("input value out of range")
-            })?;
-        }
-        let total_out = self
-            .outputs
-            .iter()
-            .try_fold(0u64, |sum, txout| sum.checked_add(txout.value))
-            .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("outputs exceed MAX_MONEY"))?;
-        total_in
-            .checked_sub(total_out)
-            .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("inputs below outputs"))
+    #[pyo3(name = "fee")]
+    fn py_fee(&self, input_values: Vec<u64>) -> PyResult<u64> {
+        self.fee(input_values)
+            .map_err(pyo3::exceptions::PyValueError::new_err)
     }
 
     fn __str__(&self) -> String {
@@ -585,9 +617,10 @@ pub fn transaction_is_coinbase(transaction: &PyTx) -> bool {
 }
 
 pub fn validate_transaction(transaction: &PyTx) -> Result<(), String> {
-    transaction.validate().map_err(|error| error.to_string())
+    transaction.validate()
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 fn encode_coinbase_height_py(height: u64) -> PyResult<Vec<u8>> {
     if height > UINT32_MAX {
@@ -598,6 +631,7 @@ fn encode_coinbase_height_py(height: u64) -> PyResult<Vec<u8>> {
     Ok(encode_coinbase_height(height as u32))
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 fn decode_coinbase_height_py(script_sig: &Bound<'_, PyBytes>) -> PyResult<u32> {
     decode_coinbase_height(script_sig.as_bytes()).map_err(pyo3::exceptions::PyValueError::new_err)
@@ -605,6 +639,7 @@ fn decode_coinbase_height_py(script_sig: &Bound<'_, PyBytes>) -> PyResult<u32> {
 
 // === Module initializer ===
 
+#[cfg(feature = "python")]
 #[pymodule]
 fn vulkan_core(m: &Bound<'_, pyo3::types::PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(double_sha256_py, m)?)?;
@@ -620,6 +655,7 @@ fn vulkan_core(m: &Bound<'_, pyo3::types::PyModule>) -> PyResult<()> {
 
 // === Module-level functions ===
 
+#[cfg(feature = "python")]
 #[pyfunction]
 fn double_sha256_py(data: &Bound<'_, PyBytes>) -> PyResult<String> {
     let d = data.as_bytes();
@@ -628,11 +664,13 @@ fn double_sha256_py(data: &Bound<'_, PyBytes>) -> PyResult<String> {
     Ok(hex_str)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 fn encode_varint_py(value: u64) -> Vec<u8> {
     encode_varint(value)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 fn transaction_from_bytes(data: &Bound<'_, PyBytes>) -> PyResult<PyTx> {
     parse_transaction(data.as_bytes()).map_err(pyo3::exceptions::PyValueError::new_err)

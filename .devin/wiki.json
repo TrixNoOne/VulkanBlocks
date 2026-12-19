@@ -1,0 +1,258 @@
+{
+  "repo_notes": [
+    {
+      "content": ""
+    }
+  ],
+  "pages": [
+    {
+      "title": "Overview",
+      "purpose": "Introduce Vulkan (VUL) v5.0 Magma Core: a UTXO blockchain with Double SHA-512 PoW, ASERT v5.0 difficulty, fee burn, and L2 layers. Map the repo layout (wallet/ Rust CLI, python/ node daemon, reference/ Python reference implementation, crates/ Rust workspace, docs/, vectors/) and link to child pages.",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Getting Started & Build Scripts",
+      "purpose": "How to build and run: compile.wats, run.wats, start.bat, cargo build of vulkan_wallet, Python venv and requirements-dev.txt, launching the node daemon.",
+      "parent": "Overview",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Project Phases and Roadmap",
+      "purpose": "Summarize PHASE_1..PHASE_4 plans, their verification gates, and the Rust migration roadmap tracked in PROGRESS.md.",
+      "parent": "Overview",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Consensus and Protocol Design",
+      "purpose": "Overview of consensus rules — block header, PoW, difficulty, emission, fee burn — linking to detail pages.",
+      "parent": "Overview",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "ASERT v5.0 Difficulty Retargeting",
+      "purpose": "Detail the ASERT algorithm: schedule offset, Euclidean division parity with Python, radix-65536 interpolation, clamping, GENESIS_POW_LIMIT.",
+      "parent": "Consensus and Protocol Design",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Tokenomics and Emission",
+      "purpose": "Era-based subsidy decay (3/4 per 788,400 blocks), MAX_MONEY cap, supply convergence proof, VUL/vulkano units.",
+      "parent": "Consensus and Protocol Design",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Fee Burn EMA State Machine",
+      "purpose": "Usage-driven fee burn: K=8192 EMA, U_LOW/U_HIGH thresholds, BURN_MAX ceiling, boundary ceiling valley window.",
+      "parent": "Consensus and Protocol Design",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Mathematical Appendices",
+      "purpose": "Poisson block arrival modeling, 512-bit PoW work calculations, and proofs referenced by the wiki docs.",
+      "parent": "Consensus and Protocol Design",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Rust Wallet and Magma Core Node",
+      "purpose": "Overview of the Rust side: vulkan_wallet CLI crate, consensus modules, and the crates/ workspace. Links to children.",
+      "parent": "Overview",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Wallet: Keys, Addresses, Transactions",
+      "purpose": "Wallet, Address, TxInput/TxOutput, Transaction, Balance structs; seed derivation, Base58Check encoding, transaction creation and signing, unit conversion.",
+      "parent": "Rust Wallet and Magma Core Node",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Mempool and Mining Engine",
+      "purpose": "Mempool fee-rate validation, LRU eviction, double-spend checks, block assembly, multi-threaded double SHA-512 PoW search.",
+      "parent": "Rust Wallet and Magma Core Node",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Rust Crates Workspace",
+      "purpose": "Role of crates/vulkan-core, vulkan-node, vulkan-miner, vulkan-py (PyO3 bindings) and vulkan-wasm, plus pyproject/maturin packaging.",
+      "parent": "Rust Wallet and Magma Core Node",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Python Node and RPC API",
+      "purpose": "Overview of the Python FastAPI node daemon, its packages (cli, rpc, server, wallet, localnet, native, tools), and the RPC contract.",
+      "parent": "Overview",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Node Daemon and ChainState",
+      "purpose": "start_node.py bootstrapping, sys.path/venv resolution, vulkan_core import fallback, ChainState, fallback PoW mining loop, Pydantic models.",
+      "parent": "Python Node and RPC API",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "JSON-RPC Interface",
+      "purpose": "docs/rpc.md JSON-RPC 2.0 methods (getblocktemplate, submitblock, sendtx, getbalance, getutxos, getblock, gettx, gettip, getpeers, getmempool), error codes and unit rules.",
+      "parent": "Python Node and RPC API",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "HTTP REST Endpoints and L2 Layers",
+      "purpose": "GET /chain/info, /mempool, POST /miner/mine, /tx/send, /l2/earth/send, /l2/magma/channel/open; Earth zero-conf relay and Magma HTLC channels.",
+      "parent": "Python Node and RPC API",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Python Reference Implementation",
+      "purpose": "Overview of reference/core — the canonical Python consensus library used for parity testing.",
+      "parent": "Overview",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Chain, Blocks and Storage",
+      "purpose": "chain.py validation/reorg logic, block.py, genesis.py, params.py ChainParams, difficulty.py, storage.py persistence.",
+      "parent": "Python Reference Implementation",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Addresses and Script Engine",
+      "purpose": "address.py Base58 encode/decode, pubkey_to_address, script.py opcodes and script_pubkey generation.",
+      "parent": "Python Reference Implementation",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Testing, Vectors and Tooling",
+      "purpose": "Overview of the test and verification apparatus: parity tests, coverage tooling, scenario vectors.",
+      "parent": "Overview",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Reference Test Suite and Coverage",
+      "purpose": "reference/tests/ coverage suites, fuzz_test.py, .coveragerc-honest, pragma removal and proof-annotation scripts, coverage.json.",
+      "parent": "Testing, Vectors and Tooling",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Consensus Scenario Vectors",
+      "purpose": "vectors/scenarios and reference/vectors JSON fixtures (double_spend, reorg_heavier, bad_target, halving_boundary, ...), scripts.json, and the generators/checkers that produce and validate them.",
+      "parent": "Testing, Vectors and Tooling",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Node Integration and Mining Tests",
+      "purpose": "python/test_endpoints.py, test_mining*.py and test_runner.py — end-to-end checks against the running node.",
+      "parent": "Testing, Vectors and Tooling",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Developer Tools and Debug Scripts",
+      "purpose": "tools/mutation_check.py, tools/check_coverage.py, reference debug_utxo*/debug_scenario scripts and their usage.",
+      "parent": "Testing, Vectors and Tooling",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Glossary",
+      "purpose": "Define VUL, vulkano, ASERT, Magma Core, Earth Layer, HTLC channel, fee burn PPM, emission era, coinbase maturity, MAX_MONEY, UTXO, LRU eviction, schedule offset, Euclidean division parity, Base58Check version bytes, GENESIS_POW_LIMIT, vulkan_core PyO3 module, scenario vector, pragma, etc., with file/function pointers.",
+      "parent": "Overview",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    }
+  ]
+}

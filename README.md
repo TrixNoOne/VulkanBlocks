@@ -2,8 +2,9 @@
 
 Vulkan (VUL) is a privacy-focused blockchain design with a UTXO settlement
 layer, Double SHA-512 proof of work, ASERT difficulty, and two Layer 2 systems.
-The Rust workspace is the primary application; Python is retained under
-`reference/` as a consensus oracle and development failsafe.
+The Rust workspace is the node/runtime. Python is retained under `reference/`
+for legacy consensus regression and vector generation; it is not used by the
+Rust node.
 
 ## Architecture
 
@@ -63,15 +64,18 @@ signature-checked channel-state foundation:
   and peer networking are not yet integrated.
 
 Rust mainnet now activates the v5.0 emission recurrence and Euclidean ASERT
-division. Regtest remains on the legacy Python-oracle profile so the existing
-differential fixtures remain usable. The Python oracle does not yet implement
-the mainnet v5.0 profile, so it cannot validate mainnet consensus parity.
+division. Regtest remains on the legacy reference profile so existing
+differential fixtures remain usable. The Python reference does not yet
+implement the mainnet v5.0 profile, so it cannot validate mainnet consensus
+parity. The optional PyO3 compatibility bridge is disabled in normal Rust
+builds.
 Fee-burn rules are still inactive, and this prototype has not had an external
 security audit.
 
-See [docs/consensus.md](docs/consensus.md) for the behavior encoded by the
-current oracle and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
-implementation structure.
+See [docs/consensus.md](docs/consensus.md) for consensus profiles,
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for implementation status, and
+[docs/architecture-diagram.md](docs/architecture-diagram.md) for the full
+component/data-flow diagram and oracle retirement gates.
 
 ## Run the Rust dashboard
 
@@ -108,7 +112,6 @@ and does not include pruning, compact state storage, or peer synchronization.
 Run a separate regtest instance with disposable data:
 
 ```sh
-PYO3_PYTHON=/usr/bin/python3.12 \
 VULKAN_NETWORK=regtest \
 VULKAN_BIND=127.0.0.1:8080 \
 VULKAN_DATA_DIR=/tmp/vulkan-regtest-data \
@@ -149,17 +152,16 @@ not a multi-node network. Stop it with Ctrl-C.
 ### Install on a Linux server with systemd
 
 Build on the server (or on a compatible Linux host), then install the service
-unit. Use Python 3.12 development files for PyO3 when that is the system
-Python:
+unit. The Rust node build does not require Python:
 
 ```sh
 sudo apt update
-sudo apt install -y build-essential pkg-config python3.12-dev git curl
+sudo apt install -y build-essential pkg-config git curl
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source "$HOME/.cargo/env"
 git clone https://github.com/TrixNoOne/VulkanBlocks.git /opt/vulkan
 cd /opt/vulkan
-PYO3_PYTHON=/usr/bin/python3.12 cargo build --release -p vulkan-node
+cargo build --release -p vulkan-node
 sudo useradd --system --home /opt/vulkan --shell /usr/sbin/nologin vulkan
 sudo install -m 0644 deploy/vulkan-node.service /etc/systemd/system/vulkan-node.service
 sudo systemctl daemon-reload
@@ -206,20 +208,28 @@ previous P2PKH output belongs to the wallet.
 
 ## Development setup
 
-Python 3.12 is used for the retained oracle and PyO3 tests:
+Python 3.12 is used only when running the retained Python suite or building
+the optional PyO3 module:
 
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt maturin
 ```
 
-Run Rust checks:
+Run the Rust workspace checks without Python:
 
 ```sh
 source "$HOME/.cargo/env"
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
+```
+
+To explicitly build the optional Python extension, install Python development
+headers and enable the bridge feature:
+
+```sh
+PYO3_PYTHON=/usr/bin/python3.12 cargo build -p vulkan-core --features python
 ```
 
 The oracle tests remain useful for regression checks:

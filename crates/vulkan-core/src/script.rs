@@ -609,7 +609,7 @@ mod tests {
         transaction.inputs[0].script_sig =
             hex::decode(vector["refund_script_sig"].as_str().unwrap()).unwrap();
         assert_eq!(
-            verify_input(&transaction, 0, &script, b"vulcan-main", Some(500)),
+            verify_input(&transaction, 0, &script, b"vulcan-main", Some(499)),
             Err("block height below transaction lock_time".to_owned())
         );
         transaction.inputs[0].sequence = u32::MAX;

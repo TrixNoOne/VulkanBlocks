@@ -304,9 +304,10 @@ Target adjustment: q = -1 (left shift = harder), factor = 76851 (further adjustm
 
 The implemented ASERT code is in
 [`crates/vulkan-core/src/difficulty.rs`](../../crates/vulkan-core/src/difficulty.rs).
-It currently follows the Python oracle's fixed-point arithmetic and
-truncation-toward-zero behavior. The Euclidean-division formula described
-above is a v5 target, not yet active chain consensus. Do not copy the former
+Rust mainnet uses the v5 Euclidean-division profile; regtest preserves the
+legacy oracle-compatible truncation-toward-zero profile for regression
+fixtures. Python has not yet been updated to independently verify the v5
+mainnet profile. Do not copy the former
 `wallet/consensus/asert_difficulty.rs` prototype; it has been removed.
 
 ### 3.2 Vector Scenario Format
@@ -316,9 +317,10 @@ Each scenario in `vectors/scenarios/` contains:
 - Expected: new target, status, tip hash, UTXO hash
 
 ### 3.3 Verification Gate
-- All 17 vector scenarios tested against Rust RPC server
-- Matching status, tip hash, and UTXO set hash
-- 100% parity with Python oracle
+
+This is the target gate, **not current coverage**. Rust currently consumes
+selected shared vectors and scenarios; the full scenario set and end-to-end
+Rust/Python parity have not been verified.
 
 ---
 *This document is part of the Vulkan v5.0 Magma Core technical wiki. 

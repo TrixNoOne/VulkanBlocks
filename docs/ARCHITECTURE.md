@@ -11,10 +11,10 @@ Vulkan (VUL) is designed as a three-layer ecosystem:
 - **Fee burn target**: usage-driven EMA, K=8192, with a 5%-25% base range and
   a 30%-90% ceiling
 
-These are the v5.0 design targets supplied for the project. The current Python
-oracle and shared vectors still encode older emission and ASERT rounding
-rules; see the compatibility warning in the root README and
-`docs/consensus.md`.
+These are the v5.0 design targets supplied for the project. Rust mainnet
+activates the v5.0 emission and Euclidean ASERT profile. Regtest and the
+Python reference preserve the legacy profile for differential regression;
+see `docs/consensus.md`.
 
 ## 2. Repository Structure
 
@@ -112,26 +112,33 @@ OP_CHECKLOCKTIMEVERIFY.
 
 ## 10. Current Rust Migration Status
 
-The Rust workspace implements transaction and address primitives, block
-serialization and structural checks, ASERT arithmetic, consensus parameters,
-and active-chain block/UTXO validation. Mainnet uses the v5.0 emission and
-Euclidean ASERT profile; regtest preserves the Python-oracle profile for
-existing fixtures. `vulkan-node` serves a read-only status dashboard and a
-separate block-ingestion API. Accepted blocks are stored in an append-only
-journal and replayed at startup; peer networking and mining are not yet
-ported. Earth and Magma have separate Rust crates with initial validation,
-state, and typed message models; `vulkan-p2p` provides bounded frame encoding.
-No live peer listeners or channel settlement are implemented yet. Unsupported
-script types fail closed.
-`reference/` remains the executable oracle until consensus discrepancies with
-the v5.0 target are resolved. The wallet supports local key generation,
-encrypted storage, address derivation, and P2PKH input signing; UTXO discovery,
-coin selection, broadcast, and mnemonic recovery remain future work.
+The Rust workspace is the only node/runtime path. `vulkan-core` implements
+transactions, addresses, scripts, block/PoW validation, ASERT, fork choice,
+UTXO validation, and v5.0 mainnet emissions. `vulkan-node` provides the HTTP
+dashboard/API and an append-only block journal. `vulkan-earth` currently
+provides a local bounded transaction pool and HTTP admission; `vulkan-magma`
+provides a signed channel-state model; `vulkan-p2p` provides bounded message
+framing. Live L2 peer listeners and Magma on-chain funding/settlement are not
+implemented. The wallet supports encrypted key storage, address derivation,
+and P2PKH signing; discovery, coin selection, broadcast, and mnemonic recovery
+remain future work.
+
+The Python bridge in `vulkan-core` is now an optional `python` feature, not a
+default Rust dependency. `reference/` is retained for legacy-profile
+differential tests and vector generation. Shared vectors are already consumed
+by Rust tests, but coverage is incomplete and Rust mainnet v5.0 must not be
+compared against legacy-regtest expectations. Keep the reference suite until
+remaining consensus and scenario coverage has a Rust equivalent and CI runs
+those Rust checks independently.
+
+The component and data-flow diagram, including the migration boundary, is in
+[`architecture-diagram.md`](architecture-diagram.md).
 
 ## 11. Testing Strategy
 
 - Unit tests: each module tested independently
-- Differential tests: Python oracle vs Rust implementation
+- Rust unit tests consume selected shared fixtures; full Python/Rust scenario
+  parity is not yet a CI gate
 - Fuzz tests: hypothesis-based byte mutation
 - Mutation tests: tools/mutation_check.py
 - Golden vectors: tools/export_vectors.py
@@ -139,7 +146,9 @@ coin selection, broadcast, and mnemonic recovery remain future work.
 
 ## 12. Known Limitations
 
-- Python reference is the oracle; Rust implementation is in progress
+- No live peer networking, mining, or fee-burn activation
+- The legacy Python reference has not been retired; it remains a test oracle
+- Rust test coverage does not yet reproduce every Python scenario
 - No external security audit yet
 - Small network susceptible to 51% attacks
 - Manual checkpoint management

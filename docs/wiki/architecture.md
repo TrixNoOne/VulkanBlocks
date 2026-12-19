@@ -1,5 +1,11 @@
 # Vulkan v5.0 Magma Core - Architecture Overview
 
+> **Implementation status:** This document contains the original protocol
+> design, including features that are not implemented. For the checked-in
+> Rust components and their real data flows, see the
+> [current architecture diagram](../architecture-diagram.md) and
+> [implementation status](../ARCHITECTURE.md).
+
 ## Document Information
 - **Version**: 5.0
 - **Protocol**: Magma Core

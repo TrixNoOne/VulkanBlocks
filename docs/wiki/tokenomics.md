@@ -2,10 +2,10 @@
 
 ## Status
 
-The v5.0 emission recurrence below is now represented by Rust and Python
-target helpers and shared vectors. It is **not yet the active L1 consensus
-rule**: the live Rust chain still follows the Python oracle schedule until the
-complete v5 consensus rules are activated together.
+Rust mainnet block validation now uses the v5.0 emission recurrence below.
+The Python reference and regtest profile retain the legacy schedule for
+differential regression. The v5 emission formula is not coupled to the
+unimplemented fee-burn target.
 
 ## Emission schedule
 
@@ -58,9 +58,8 @@ hard cap remains a separate upper bound.
 - Python target/oracle helper: `reference/core/params.py`
 - Python tests: `reference/tests/test_v5_emission.py`
 
-Rust mainnet block validation now uses the v5.0 recurrence. The regtest profile
-retains the legacy oracle-compatible `block_subsidy` schedule for existing
-differential fixtures.
+Rust block-validation tests consume these vectors. The Python helper remains
+as a reference implementation, but it does not define Rust mainnet consensus.
 
 ## Not implemented
 
