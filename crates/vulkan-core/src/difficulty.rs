@@ -59,13 +59,31 @@ pub fn asert_target(
     anchor: &AsertAnchor,
     pow_limit: &BigUint,
 ) -> Result<BigUint, DifficultyError> {
-    asert_target_with_params(
+    asert_target_with_params_rounding(
         height,
         parent_timestamp,
         anchor,
         pow_limit,
         TARGET_SPACING,
         HALF_LIFE,
+        false,
+    )
+}
+
+pub fn asert_target_v5(
+    height: u32,
+    parent_timestamp: u64,
+    anchor: &AsertAnchor,
+    pow_limit: &BigUint,
+) -> Result<BigUint, DifficultyError> {
+    asert_target_with_params_rounding(
+        height,
+        parent_timestamp,
+        anchor,
+        pow_limit,
+        TARGET_SPACING,
+        HALF_LIFE,
+        true,
     )
 }
 
@@ -76,6 +94,26 @@ pub fn asert_target_with_params(
     pow_limit: &BigUint,
     target_spacing: u32,
     half_life: u32,
+) -> Result<BigUint, DifficultyError> {
+    asert_target_with_params_rounding(
+        height,
+        parent_timestamp,
+        anchor,
+        pow_limit,
+        target_spacing,
+        half_life,
+        false,
+    )
+}
+
+fn asert_target_with_params_rounding(
+    height: u32,
+    parent_timestamp: u64,
+    anchor: &AsertAnchor,
+    pow_limit: &BigUint,
+    target_spacing: u32,
+    half_life: u32,
+    euclidean_division: bool,
 ) -> Result<BigUint, DifficultyError> {
     let min_target = BigUint::from(MIN_TARGET);
     let max_target = (BigUint::one() << 512usize) - BigUint::one();
@@ -96,7 +134,13 @@ pub fn asert_target_with_params(
     let numerator = i128::from(parent_timestamp)
         - i128::from(anchor.timestamp)
         - i128::from(target_spacing) * (height_delta - 1);
-    let exponent = numerator * FIXED_POINT / i128::from(half_life);
+    let scaled_numerator = numerator * FIXED_POINT;
+    let divisor = i128::from(half_life);
+    let exponent = if euclidean_division {
+        scaled_numerator.div_euclid(divisor)
+    } else {
+        scaled_numerator / divisor
+    };
     let shifts = exponent >> 16;
     let fractional = (exponent - shifts * FIXED_POINT) as u128;
 
@@ -180,6 +224,15 @@ mod tests {
         let halved = asert_target(1, 100_000 - HALF_LIFE as u64, &anchor, &pow_limit).unwrap();
         assert_eq!(doubled, &anchor.target << 1usize);
         assert_eq!(halved, &anchor.target >> 1usize);
+    }
+
+    #[test]
+    fn v5_asert_uses_euclidean_division_for_negative_time_error() {
+        let anchor = AsertAnchor::new(0, 100_000, BigUint::from(1u32) << 200usize).unwrap();
+        let pow_limit = (BigUint::one() << 512usize) - BigUint::one();
+        let oracle = asert_target(1, 99_999, &anchor, &pow_limit).unwrap();
+        let v5 = asert_target_v5(1, 99_999, &anchor, &pow_limit).unwrap();
+        assert_ne!(v5, oracle);
     }
 
     #[test]

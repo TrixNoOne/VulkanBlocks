@@ -1015,6 +1015,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "vulkan-earth"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "vulkan-core",
+]
+
+[[package]]
+name = "vulkan-magma"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "k256",
+ "serde",
+ "sha2",
+ "vulkan-core",
+]
+
+[[package]]
 name = "vulkan-node"
 version = "0.1.0"
 dependencies = [

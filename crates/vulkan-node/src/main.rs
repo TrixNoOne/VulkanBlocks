@@ -19,7 +19,7 @@ use std::{
 use tokio::{net::TcpListener, sync::Mutex};
 use vulkan_core::{
     block::{Block, HEADER_SIZE},
-    chain::{AcceptResult, Chain, ChainConfig, ChainSnapshot},
+    chain::{AcceptResult, Chain, ChainConfig, ChainSnapshot, ConsensusProfile},
     params::{
         v5_total_supply_units, BLOCK_SUBSIDY, COINBASE_MATURITY, HALF_LIFE, HALVING_INTERVAL,
         MAX_BLOCK_SIZE, MAX_MONEY, TARGET_SPACING, V5_EMISSION_ERA_BLOCKS, V5_INITIAL_SUBSIDY,
@@ -31,6 +31,7 @@ struct AppState {
     chain: Mutex<Chain>,
     storage: Option<Mutex<BlockStore>>,
     genesis: GenesisInfo,
+    consensus_profile: ConsensusProfile,
     network: &'static str,
     started_at_unix: u64,
     started: Instant,
@@ -51,6 +52,7 @@ struct NodeInfo {
     name: &'static str,
     version: &'static str,
     network: &'static str,
+    layer: &'static str,
     started_at_unix: u64,
 }
 
@@ -106,6 +108,12 @@ struct ValidationInfo {
 #[derive(Clone, Debug, Serialize)]
 struct ConsensusInfo {
     compatibility: &'static str,
+    active_rule_set: &'static str,
+    active_initial_subsidy_units: u64,
+    active_emission_era_blocks: u32,
+    active_subsidy_retention_numerator: u64,
+    active_subsidy_retention_denominator: u64,
+    active_asert_division: &'static str,
     header_size_bytes: usize,
     proof_of_work: &'static str,
     target_spacing_seconds: u32,
@@ -156,6 +164,7 @@ fn app(
     network: &'static str,
     storage: Option<BlockStore>,
 ) -> Result<Router, Box<dyn Error>> {
+    let consensus_profile = chain.consensus_profile();
     let genesis = chain.genesis().clone();
     let genesis = genesis_info(&genesis);
     let started_at_unix = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
@@ -163,6 +172,7 @@ fn app(
         chain: Mutex::new(chain),
         storage: storage.map(Mutex::new),
         genesis,
+        consensus_profile,
         network,
         started_at_unix,
         started: Instant::now(),
@@ -203,9 +213,10 @@ fn node_status(state: &AppState, snapshot: ChainSnapshot) -> NodeStatus {
     };
     NodeStatus {
         node: NodeInfo {
-            name: "Vulkan Rust Node",
+            name: "Vulkan Bedrock Node",
             version: env!("CARGO_PKG_VERSION"),
             network: state.network,
+            layer: "L1 Bedrock",
             started_at_unix: state.started_at_unix,
         },
         chain: ChainInfo {
@@ -242,7 +253,34 @@ fn node_status(state: &AppState, snapshot: ChainSnapshot) -> NodeStatus {
             layer_two: "not-implemented",
         },
         consensus: ConsensusInfo {
-            compatibility: "oracle-compatible rules; differs from supplied v5.0 targets",
+            compatibility: match state.consensus_profile {
+                ConsensusProfile::Oracle => "oracle-compatible rules for regression testing",
+                ConsensusProfile::V5 => "v5.0 rules active",
+            },
+            active_rule_set: match state.consensus_profile {
+                ConsensusProfile::Oracle => "oracle",
+                ConsensusProfile::V5 => "v5.0",
+            },
+            active_initial_subsidy_units: match state.consensus_profile {
+                ConsensusProfile::Oracle => BLOCK_SUBSIDY,
+                ConsensusProfile::V5 => V5_INITIAL_SUBSIDY,
+            },
+            active_emission_era_blocks: match state.consensus_profile {
+                ConsensusProfile::Oracle => HALVING_INTERVAL,
+                ConsensusProfile::V5 => V5_EMISSION_ERA_BLOCKS,
+            },
+            active_subsidy_retention_numerator: match state.consensus_profile {
+                ConsensusProfile::Oracle => 1,
+                ConsensusProfile::V5 => V5_SUBSIDY_RETENTION_NUMERATOR,
+            },
+            active_subsidy_retention_denominator: match state.consensus_profile {
+                ConsensusProfile::Oracle => 2,
+                ConsensusProfile::V5 => V5_SUBSIDY_RETENTION_DENOMINATOR,
+            },
+            active_asert_division: match state.consensus_profile {
+                ConsensusProfile::Oracle => "truncated toward zero",
+                ConsensusProfile::V5 => "Euclidean",
+            },
             header_size_bytes: HEADER_SIZE,
             proof_of_work: "double-sha512",
             target_spacing_seconds: TARGET_SPACING,
@@ -408,13 +446,50 @@ mod tests {
         assert_eq!(status["chain"]["state"], "ready");
         assert_eq!(status["chain"]["height"], 0);
         assert_eq!(status["chain"]["known_blocks"], 1);
+        assert_eq!(status["node"]["layer"], "L1 Bedrock");
+        assert_eq!(status["consensus"]["active_rule_set"], "oracle");
         assert_eq!(status["chain"]["tip_hash"], status["genesis"]["hash"]);
         assert!(status["genesis"]["verified"].as_bool().unwrap());
         assert_eq!(
             status["validation"]["block_transactions"],
             "UTXO validation enabled"
         );
+        assert_eq!(
+            status["validation"]["fork_choice_and_reorgs"],
+            "cumulative-work selection and reorganization"
+        );
         assert_eq!(status["validation"]["persistent_storage"], "disabled");
+    }
+
+    #[tokio::test]
+    async fn mainnet_status_reports_active_v5_consensus() {
+        let app = app(
+            Chain::new(ChainConfig::mainnet().unwrap()).unwrap(),
+            "mainnet",
+            None,
+        )
+        .unwrap();
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/status")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status["consensus"]["active_rule_set"], "v5.0");
+        assert_eq!(
+            status["consensus"]["active_initial_subsidy_units"],
+            V5_INITIAL_SUBSIDY
+        );
+        assert_eq!(
+            status["consensus"]["active_emission_era_blocks"],
+            V5_EMISSION_ERA_BLOCKS
+        );
+        assert_eq!(status["consensus"]["active_asert_division"], "Euclidean");
     }
 
     #[tokio::test]

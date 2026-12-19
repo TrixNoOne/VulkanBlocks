@@ -28,11 +28,11 @@ strings to avoid JSON number precision loss. Peer and mempool counts are
 The `validation` object identifies implemented behavior and limitations,
 including the supported P2PKH, OP_TRUE, and oracle-compatible HTLC/CLTV
 scripts. Other scripts fail closed. The `consensus` object reports the active
-Python-oracle-compatible values and the differing supplied v5.0 targets; the
-active chain still uses the oracle rules. The v5 emission target is
-`S_(k+1) = floor(S_k * 31 / 32)` with 788,400 reward blocks per era; its
-integer-rounded total is 319,901,114.0295 VUL. This is the exhausted total,
-not the cumulative supply after era 73.
+profile, initial subsidy, emission schedule, and ASERT division mode.
+Mainnet uses v5.0 rules; regtest reports the legacy oracle-compatible profile.
+The v5 emission recurrence is `S_(k+1) = floor(S_k * 31 / 32)` with 788,400
+reward blocks per era; its integer-rounded total is 319,901,114.0295 VUL.
+This is the exhausted total, not the cumulative supply after era 73.
 
 ### `POST /api/v1/blocks`
 

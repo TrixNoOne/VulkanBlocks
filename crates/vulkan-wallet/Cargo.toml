@@ -21,5 +21,5 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 rpassword = "7"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-vulkan-core = { path = "../crates/vulkan-core" }
+vulkan-core = { path = "../vulkan-core" }
 zeroize = "1"

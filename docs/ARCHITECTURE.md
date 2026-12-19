@@ -3,7 +3,7 @@
 ## 1. Overview and Design Goals
 
 Vulkan (VUL) is designed as a three-layer ecosystem:
-- **L1 Magma Core**: UTXO settlement, Double SHA-512 PoW, per-block ASERT
+- **L1 Bedrock**: UTXO settlement, Double SHA-512 PoW, per-block ASERT
 - **L2 Earth**: zero-confirmation relay with secp256k1 validation
 - **L2 Magma**: 2-of-2 HTLC state channels with CLTV
 - **Tokenomics target**: 12.68 VUL initial subsidy, 788,400-block eras with
@@ -25,9 +25,11 @@ reference/          Python consensus oracle and regression tests
   tools/            export_vectors.py, export_scenarios.py
 vectors/            Shared golden test vectors generated from the oracle
 docs/               Protocol and architecture documentation
-crates/vulkan-core/ Rust consensus primitives and PyO3 extension
-crates/vulkan-node/ Rust headless-capable node and read-only dashboard
-wallet/             Rust encrypted local wallet and P2PKH signer
+crates/vulkan-core/   Shared consensus primitives and PyO3 extension
+crates/vulkan-earth/  Validated zero-confirmation transaction-pool foundation
+crates/vulkan-magma/  Signed payment-channel state foundation
+crates/vulkan-node/   Rust headless-capable node and read-only dashboard
+crates/vulkan-wallet/ Rust encrypted local wallet and P2PKH signer
 ```
 
 ## 3. Data Formats
@@ -111,11 +113,14 @@ OP_CHECKLOCKTIMEVERIFY.
 
 The Rust workspace implements transaction and address primitives, block
 serialization and structural checks, ASERT arithmetic, consensus parameters,
-and active-chain block/UTXO validation. `vulkan-node` serves a read-only
-status dashboard and a separate block-ingestion API. Accepted blocks are
-stored in an append-only journal and replayed at startup; side-branch
-reorganization, peer networking, and mining are not yet ported. Unsupported
-script types fail closed.
+and active-chain block/UTXO validation. Mainnet uses the v5.0 emission and
+Euclidean ASERT profile; regtest preserves the Python-oracle profile for
+existing fixtures. `vulkan-node` serves a read-only status dashboard and a
+separate block-ingestion API. Accepted blocks are stored in an append-only
+journal and replayed at startup; peer networking and mining are not yet
+ported. Earth and Magma have separate Rust crates with initial validation,
+state, and typed message models; neither crate currently runs a peer network
+or settles channel states to Bedrock. Unsupported script types fail closed.
 `reference/` remains the executable oracle until consensus discrepancies with
 the v5.0 target are resolved. The wallet supports local key generation,
 encrypted storage, address derivation, and P2PKH input signing; UTXO discovery,

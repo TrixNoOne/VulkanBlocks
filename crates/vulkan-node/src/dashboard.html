@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Vulkan Node Status</title>
+    <title>Vulkan Bedrock Node Status</title>
     <style>
       :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10141c; color: #eef2f8; }
       body { margin: 0 auto; max-width: 900px; padding: 2rem 1.25rem; }
@@ -20,7 +20,7 @@
     </style>
   </head>
   <body>
-    <h1>Vulkan Node</h1>
+    <h1>Vulkan Bedrock Node</h1>
     <p class="muted">Rust-first, read-only node status dashboard</p>
     <div class="notice">
       <strong>Early chain integration; not a production node.</strong>
@@ -43,9 +43,9 @@
     <script>
       const groups = [
         ["chain", {
-          "Node": "node.name", "Version": "node.version", "Network": "node.network",
+          "Node": "node.name", "Layer": "node.layer", "Version": "node.version", "Network": "node.network",
           "Started (Unix)": "node.started_at_unix", "Uptime (seconds)": "uptime_seconds",
-          "State": "chain.state", "Known height": "chain.height",
+          "State": "chain.state", "Active height": "chain.height",
           "Known blocks": "chain.known_blocks", "Tip hash": "chain.tip_hash",
           "Tip timestamp (Unix)": "chain.tip_timestamp_unix",
           "Current target (decimal)": "chain.target_decimal",
@@ -78,6 +78,12 @@
         }],
         ["consensus", {
           "Compatibility": "consensus.compatibility",
+          "Active rule set": "consensus.active_rule_set",
+          "Active initial subsidy (units)": "consensus.active_initial_subsidy_units",
+          "Active emission era (blocks)": "consensus.active_emission_era_blocks",
+          "Active subsidy retention numerator": "consensus.active_subsidy_retention_numerator",
+          "Active subsidy retention denominator": "consensus.active_subsidy_retention_denominator",
+          "Active ASERT division": "consensus.active_asert_division",
           "Header size (bytes)": "consensus.header_size_bytes",
           "Proof of work": "consensus.proof_of_work",
           "Target spacing (seconds)": "consensus.target_spacing_seconds",

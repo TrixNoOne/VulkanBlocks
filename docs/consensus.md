@@ -1,17 +1,11 @@
 # Vulkan Consensus Specification
 
-This document defines the consensus rules, reason codes, and `utxo_set_hash`
-for the Vulkan blockchain. It is the single source of truth for the Python
-oracle (`reference/`) and the Rust implementation (`crates/vulkan-core`).
+This document records the Rust L1 Bedrock consensus profiles and
+`utxo_set_hash`. Rust mainnet uses the v5.0 profile. Regtest and the Python
+oracle retain legacy rules for differential testing; those profiles are not
+consensus-compatible with Rust mainnet.
 
-**Compatibility warning:** these values describe the currently executable
-Python oracle and its shared vectors, not the updated v5.0 targets in the root
-README. In particular, the v5.0 description specifies a different subsidy,
-emission interval, and ASERT division rule. Those changes are not implemented
-or reconciled here; do not treat this document or the early linear-chain
-validator as a v5.0 production consensus implementation.
-
-## Proposed v5 emission target (not active in the oracle)
+## Active Rust mainnet v5 emission
 
 The supplied `3/4` era-decay rule cannot produce the stated ~319.9M VUL
 final supply. Keeping the 12.68 VUL initial reward and 788,400 reward blocks
@@ -28,9 +22,7 @@ This defines exactly 788,400 reward blocks per era, with the first era at
 heights 1 through 788,400. Summing each era until the subsidy reaches zero
 produces 31,990,111,402,950,000 vulkano (319,901,114.0295 VUL). The reward
 remains nonzero during era 73, so ~319.9M is the total after exhaustion, not
-the cumulative supply at the end of era 73. Rust exposes this target formula
-for review, but active chain validation still uses the Python-oracle subsidy
-until all consensus rules are explicitly activated together.
+the cumulative supply at the end of era 73. Rust mainnet validation uses this recurrence. Fee-burn rules remain inactive.
 
 ## Consensus Rules
 
@@ -48,7 +40,7 @@ Blocks are validated in this exact order. Each check must pass before the next.
    - `block.height == parent.height + 1`
 
 3. **Target (ASERT)**
-   - `block.header.target == asert_target(height, parent.timestamp, anchor, pow_limit)`
+   - Target is ASERT from the parent timestamp and configured anchor; Rust mainnet uses Euclidean division and regtest uses legacy truncation toward zero.
    - `block.header.target <= pow_limit`
 
 4. **Timestamp**
@@ -159,8 +151,11 @@ SHA-256("VulcanUTXO\x00" || for each UTXO (sorted by txid, then vout):
 | Constant | Value | Notes |
 |----------|-------|-------|
 | `UNITS_PER_VULCAN` | 100,000,000 | 10^-8 |
-| `BLOCK_SUBSIDY` | 314,520,000 | Initial subsidy (3.1452 VUL) |
-| `HALVING_INTERVAL` | 1,051,200 | ~4 years at 120s/block |
+| `V5_INITIAL_SUBSIDY` | 1,268,000,000 | Rust mainnet initial subsidy (12.68 VUL) |
+| `V5_EMISSION_ERA_BLOCKS` | 788,400 | Rust mainnet reward era |
+| `V5_RETENTION` | 31/32 | Integer floor recurrence per Rust mainnet era |
+| `BLOCK_SUBSIDY` | 314,520,000 | Legacy oracle subsidy (3.1452 VUL) |
+| `HALVING_INTERVAL` | 1,051,200 | Legacy oracle interval |
 | `MAX_MONEY` | 32,000,000,000 * 10^8 | 3.2e18 units, fits in int64 |
 | `COINBASE_MATURITY` | 100 | (2 in regtest) |
 | `MTP_WINDOW` | 11 | |

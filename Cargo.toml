@@ -1,6 +1,18 @@
 [workspace]
-members = ["crates/vulkan-core", "crates/vulkan-node", "wallet"]
-default-members = ["crates/vulkan-core"]
+members = [
+    "crates/vulkan-core",
+    "crates/vulkan-earth",
+    "crates/vulkan-magma",
+    "crates/vulkan-node",
+    "crates/vulkan-wallet",
+]
+default-members = [
+    "crates/vulkan-core",
+    "crates/vulkan-earth",
+    "crates/vulkan-magma",
+    "crates/vulkan-node",
+    "crates/vulkan-wallet",
+]
 resolver = "2"
 
 [workspace.package]

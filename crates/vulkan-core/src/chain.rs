@@ -4,11 +4,12 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     block::{median_time_past, validate_timestamp, Block, BlockError},
-    difficulty::{asert_target, AsertAnchor},
+    difficulty::{asert_target, asert_target_v5, AsertAnchor},
     genesis::{mainnet_genesis_block, regtest_genesis_block},
     params::{
-        genesis_pow_limit, max_target, BLOCK_SUBSIDY, COINBASE_MATURITY, HALVING_INTERVAL,
+        genesis_pow_limit, max_target, v5_block_subsidy, BLOCK_SUBSIDY, COINBASE_MATURITY,
         LOCKTIME_THRESHOLD, MAX_BLOCK_SCRIPT_OPS, MAX_BLOCK_SIZE, MAX_MONEY, MTP_WINDOW,
+        V5_EMISSION_ERA_BLOCKS, V5_INITIAL_SUBSIDY,
     },
     script::{script_op_count, verify_input},
     transaction_id, transaction_is_coinbase, validate_transaction, PyTx,
@@ -25,6 +26,13 @@ pub struct ChainConfig {
     pub halving_interval: u32,
     pub coinbase_maturity: u32,
     pub network_tag: Vec<u8>,
+    pub consensus: ConsensusProfile,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConsensusProfile {
+    Oracle,
+    V5,
 }
 
 impl ChainConfig {
@@ -39,10 +47,11 @@ impl ChainConfig {
             .map_err(|error| error.to_string())?,
             pow_limit: genesis_pow_limit(),
             genesis,
-            initial_subsidy: BLOCK_SUBSIDY,
-            halving_interval: HALVING_INTERVAL,
+            initial_subsidy: V5_INITIAL_SUBSIDY,
+            halving_interval: V5_EMISSION_ERA_BLOCKS,
             coinbase_maturity: COINBASE_MATURITY,
             network_tag: b"vulcan-main".to_vec(),
+            consensus: ConsensusProfile::V5,
         })
     }
 
@@ -61,6 +70,7 @@ impl ChainConfig {
             halving_interval: 10,
             coinbase_maturity: 2,
             network_tag: b"vulcan-test".to_vec(),
+            consensus: ConsensusProfile::Oracle,
         })
     }
 }
@@ -103,6 +113,12 @@ pub struct Utxo {
     pub script: Vec<u8>,
     pub height: u32,
     pub is_coinbase: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MempoolValidation {
+    pub fee: u64,
+    pub spent_outpoints: Vec<([u8; 32], u32)>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -251,17 +267,13 @@ impl Chain {
             );
         }
 
-        let expected_target = match asert_target(
-            block.height(),
-            parent.block.header.timestamp(),
-            &self.config.anchor,
-            &self.config.pow_limit,
-        ) {
-            Ok(target) => target,
-            Err(error) => {
-                return self.result(AcceptStatus::Invalid, &error.to_string(), Some(hash))
-            }
-        };
+        let expected_target =
+            match self.expected_target(block.height(), parent.block.header.timestamp()) {
+                Ok(target) => target,
+                Err(error) => {
+                    return self.result(AcceptStatus::Invalid, &error.to_string(), Some(hash))
+                }
+            };
         if block.header.target() != &expected_target {
             return self.result(
                 AcceptStatus::Invalid,
@@ -348,7 +360,7 @@ impl Chain {
                 transaction,
                 block.height(),
                 &self.config,
-                &mut next_utxos,
+                &next_utxos,
                 &mut script_ops,
             ) {
                 return self.result(AcceptStatus::Invalid, &reason, Some(hash));
@@ -453,18 +465,45 @@ impl Chain {
         &self.blocks[&self.genesis_hash].block
     }
 
+    pub fn consensus_profile(&self) -> ConsensusProfile {
+        self.config.consensus
+    }
+
+    pub fn validate_mempool_transaction(
+        &self,
+        transaction: &PyTx,
+    ) -> Result<MempoolValidation, String> {
+        let height = self
+            .tip()
+            .height()
+            .checked_add(1)
+            .ok_or_else(|| "block height overflow".to_owned())?;
+        let utxos = &self.blocks[&self.active_tip].state.utxos;
+        let mut script_ops = 0;
+        validate_transaction_inputs(transaction, height, &self.config, utxos, &mut script_ops)?;
+        let input_value = transaction_input_value(transaction, utxos, utxos)?;
+        let output_value = total_output_value(transaction)?;
+        let fee = input_value
+            .checked_sub(output_value)
+            .ok_or_else(|| "inputs below outputs".to_owned())?;
+        let spent_outpoints = transaction
+            .inputs
+            .iter()
+            .map(|input| (array32(&input.prev_txid), input.prev_index))
+            .collect();
+        Ok(MempoolValidation {
+            fee,
+            spent_outpoints,
+        })
+    }
+
     pub fn snapshot(&self) -> Result<ChainSnapshot, String> {
         let tip = self.tip();
         let tip_node = &self.blocks[&self.active_tip];
         let next_target = match tip.height().checked_add(1) {
             Some(height) => Some(
-                asert_target(
-                    height,
-                    tip.header.timestamp(),
-                    &self.config.anchor,
-                    &self.config.pow_limit,
-                )
-                .map_err(|error| error.to_string())?,
+                self.expected_target(height, tip.header.timestamp())
+                    .map_err(|error| error.to_string())?,
             ),
             None => None,
         };
@@ -526,6 +565,9 @@ impl Chain {
     }
 
     fn subsidy(&self, height: u32) -> u64 {
+        if self.config.consensus == ConsensusProfile::V5 {
+            return v5_block_subsidy(height);
+        }
         let era = height / self.config.halving_interval;
         if era >= u64::BITS {
             0
@@ -533,13 +575,30 @@ impl Chain {
             self.config.initial_subsidy >> era
         }
     }
+
+    fn expected_target(
+        &self,
+        height: u32,
+        parent_timestamp: u64,
+    ) -> Result<BigUint, crate::difficulty::DifficultyError> {
+        let calculate = match self.config.consensus {
+            ConsensusProfile::Oracle => asert_target,
+            ConsensusProfile::V5 => asert_target_v5,
+        };
+        calculate(
+            height,
+            parent_timestamp,
+            &self.config.anchor,
+            &self.config.pow_limit,
+        )
+    }
 }
 
 fn validate_transaction_inputs(
     transaction: &PyTx,
     height: u32,
     config: &ChainConfig,
-    utxos: &mut BTreeMap<Outpoint, Utxo>,
+    utxos: &BTreeMap<Outpoint, Utxo>,
     script_ops: &mut usize,
 ) -> Result<(), String> {
     validate_transaction(transaction)?;
@@ -846,5 +905,18 @@ mod tests {
         assert_eq!(chain.subsidy(9), BLOCK_SUBSIDY);
         assert_eq!(chain.subsidy(10), BLOCK_SUBSIDY / 2);
         assert_eq!(chain.subsidy(640), 0);
+    }
+
+    #[test]
+    fn mainnet_activates_v5_bedrock_emission_rules() {
+        let chain = Chain::new(ChainConfig::mainnet().unwrap()).unwrap();
+        assert_eq!(chain.consensus_profile(), ConsensusProfile::V5);
+        assert_eq!(chain.subsidy(0), 0);
+        assert_eq!(chain.subsidy(1), V5_INITIAL_SUBSIDY);
+        assert_eq!(chain.subsidy(V5_EMISSION_ERA_BLOCKS), V5_INITIAL_SUBSIDY);
+        assert_eq!(
+            chain.subsidy(V5_EMISSION_ERA_BLOCKS + 1),
+            V5_INITIAL_SUBSIDY * 31 / 32
+        );
     }
 }

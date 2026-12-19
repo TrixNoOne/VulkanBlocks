@@ -58,9 +58,9 @@ hard cap remains a separate upper bound.
 - Python target/oracle helper: `reference/core/params.py`
 - Python tests: `reference/tests/test_v5_emission.py`
 
-The existing `block_subsidy` functions remain the active oracle-compatible
-schedule. Do not treat the target helper's tests as proof that v5 emission
-has been activated in block validation.
+Rust mainnet block validation now uses the v5.0 recurrence. The regtest profile
+retains the legacy oracle-compatible `block_subsidy` schedule for existing
+differential fixtures.
 
 ## Not implemented
 

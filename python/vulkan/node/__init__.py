@@ -1,1 +1,0 @@
-"""Vulkan Node - Blockchain node daemon"""

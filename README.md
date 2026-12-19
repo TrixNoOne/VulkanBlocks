@@ -1,4 +1,4 @@
-# Vulkan v5.0 Magma Core Ecosystem
+# Vulkan v5.0 Bedrock, Earth, and Magma
 
 Vulkan (VUL) is a privacy-focused blockchain design with a UTXO settlement
 layer, Double SHA-512 proof of work, ASERT difficulty, and two Layer 2 systems.
@@ -7,7 +7,7 @@ The Rust workspace is the primary application; Python is retained under
 
 ## Architecture
 
-- **L1 Magma Core**: UTXO settlement, Double SHA-512 PoW, and per-block ASERT.
+- **L1 Bedrock**: UTXO settlement, Double SHA-512 PoW, and per-block ASERT.
 - **L2 Earth**: zero-confirmation transaction relay with secp256k1 signature
   validation.
 - **L2 Magma**: 2-of-2 HTLC payment channels using
@@ -47,17 +47,27 @@ validates blocks extending any known branch and activates the chain with the
 most cumulative proof-of-work, including reorganizations. The append-only block
 journal rebuilds all retained branch state at startup. Branch state currently
 copies each branch's UTXO set, so memory use is not suitable for a production
-chain. Peer networking, mining, fee-burn accounting, and both Layer 2 systems
-are not implemented in Rust. Unsupported script types fail closed;
+chain. Peer networking, mining, and fee-burn accounting are not implemented
+in Rust. Unsupported script types fail closed;
 the current script engine supports P2PKH, OP_TRUE, and oracle-compatible
-HTLC/CLTV, but not complete Layer 2 channels.
+HTLC/CLTV, but not complete Layer 2 channels. The Rust workspace now contains
+an Earth validated transaction-pool/protocol foundation and a Magma
+signature-checked channel-state foundation:
 
-**Consensus compatibility is unresolved:** the existing Python oracle and
-shared fixtures currently define a 3.1452 VUL subsidy with 1,051,200-block
-halvings and ASERT division truncated toward zero. These differ from the v5.0
-targets above. Rust's primitive ports currently match the Python oracle;
-do not use them to launch a v5.0 public network until the specification and
-oracle are reconciled and new differential vectors are approved.
+- `vulkan-earth` validates pending transactions against the active Bedrock
+  UTXO view, rejects pending double-spends, and bounds the pool by count and
+  bytes. It does not yet support unconfirmed dependency chains or run peers.
+- `vulkan-magma` verifies both participants' signatures on each monotonic,
+  value-conserving channel update. Channel IDs bind the network, funding
+  outpoint, participants, and capacity. Funding proofs, on-chain settlement,
+  and peer networking are not yet integrated.
+
+Rust mainnet now activates the v5.0 emission recurrence and Euclidean ASERT
+division. Regtest remains on the legacy Python-oracle profile so the existing
+differential fixtures remain usable. The Python oracle does not yet implement
+the mainnet v5.0 profile, so it cannot validate mainnet consensus parity.
+Fee-burn rules are still inactive, and this prototype has not had an external
+security audit.
 
 See [docs/consensus.md](docs/consensus.md) for the behavior encoded by the
 current oracle and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
